@@ -2,31 +2,40 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
 import Home from './Home'
+import type { UniverseTab } from './game/GameUniverse'
 import AdminTopics from './AdminTopics'
 import ProgressPanel from './ProgressPanel'
 
 type Screen = 'home' | 'login' | 'signup' | 'account' | 'admin' | 'study'
-type Track = 'k12' | 'gk_gs'
+type Track = 'k12'
 type AdminTab = 'overview' | 'questions' | 'editor' | 'topics' | 'contacts' | 'guardians'
 type Profile = { id:string; username:string; display_name:string|null; contact_phone:string|null; age_group:'under_18'|'18_plus'|null; guardian_consent_status:string; marketing_opt_in:boolean; marketing_channels:string[] }
 type SchoolClass = { id:string; class_number:number; stage:string; display_name:string }
-type Subject = { id:string; name:string; track:Track; school_class_id:string|null; display_order:number }
+type Subject = { id:string; name:string; track:string; school_class_id:string|null; display_order:number }
 type Topic = { id:string; subject_id:string; name:string; slug:string; display_order:number }
-type ExamCategory = { id:string; name:string; slug:string }
 type QuestionOption = { id:string; text?:string; option_text?:string; sort_order:number }
-type AdminQuestion = { id:string; track:Track; class_number:number|null; subject_id:string; subject_name:string; topic_id:string; topic_name:string; question_type:'mcq'|'written'|'numerical'; prompt:string; difficulty:string; status:string; marks:number; negative_marks:number; options:QuestionOption[]; correct_option_id:string|null; accepted_answers:string[]; explanation:string|null; exam_category_ids:string[] }
+type AdminQuestion = { id:string; track:string; class_number:number|null; subject_id:string; subject_name:string; topic_id:string; topic_name:string; question_type:'mcq'|'written'|'numerical'; prompt:string; difficulty:string; status:string; marks:number; negative_marks:number; options:QuestionOption[]; correct_option_id:string|null; accepted_answers:string[]; explanation:string|null; exam_category_ids:string[] }
 type Question = { id:string; prompt:string; question_type:'mcq'|'written'|'numerical'; difficulty:string; marks:number; negative_marks:number; question_options:QuestionOption[] }
 type ContactRow = { user_id:string; username:string; display_name:string; email:string; contact_phone:string; marketing_opt_in_at:string; marketing_channels:string[] }
 type GuardianRow = { user_id:string; username:string; display_name:string; guardian_name:string; guardian_email:string; guardian_phone:string; guardian_consent_status:string; created_at:string }
-type EditorState = { id:string|null; track:Track; class_id:string; subject_id:string; topic_id:string; question_type:'mcq'|'written'|'numerical'; prompt:string; difficulty:string; status:'draft'|'published'; marks:string; negative_marks:string; options:string[]; correct_option_index:number; accepted_answers:string; explanation:string; exam_category_ids:string[] }
+type EditorState = { id:string|null; track:Track; class_id:string; subject_id:string; topic_id:string; question_type:'mcq'|'written'|'numerical'; prompt:string; difficulty:string; status:'draft'|'published'; marks:string; negative_marks:string; options:string[]; correct_option_index:number; accepted_answers:string; explanation:string }
 type PracticeResult = { attempt_id:string; status:string; is_correct:boolean|null; marks_awarded:number|null; correct_option_id:string|null; explanation:string|null }
-const emptyEditor:EditorState = { id:null,track:'k12',class_id:'',subject_id:'',topic_id:'',question_type:'mcq',prompt:'',difficulty:'medium',status:'draft',marks:'1',negative_marks:'0',options:['','','',''],correct_option_index:0,accepted_answers:'',explanation:'',exam_category_ids:[] }
+const emptyEditor:EditorState = { id:null,track:'k12',class_id:'',subject_id:'',topic_id:'',question_type:'mcq',prompt:'',difficulty:'medium',status:'draft',marks:'1',negative_marks:'0',options:['','','',''],correct_option_index:0,accepted_answers:'',explanation:'' }
+const ACCOUNT_STAGES = [
+  { label: 'Primary', range: 'Classes 1–5', startClass: 1, desc: 'Foundational practice in Mathematics and English.' },
+  { label: 'Middle', range: 'Classes 6–8', startClass: 6, desc: 'Build chapter clarity across Mathematics and English.' },
+  { label: 'Secondary', range: 'Classes 9–10', startClass: 9, desc: 'Focused Mathematics and English revision for board years.' },
+  { label: 'Senior Secondary', range: 'Classes 11–12', startClass: 11, desc: 'In-depth Mathematics and English practice by chapter.' },
+]
+function isMathOrEnglish(name:string){ return /^(math|mathematics|english)\b/i.test(name.trim()) }
 function arr<T>(v:unknown):T[]{ return Array.isArray(v) ? v as T[] : [] }
 function errText(e:unknown){ return e instanceof Error ? e.message : 'Something went wrong. Please try again.' }
 function dateText(v?:string){ return v ? new Date(v).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}) : '—' }
 
 export default function App(){
   const [screen,setScreen]=useState<Screen>('home')
+  const [universeTab,setUniverseTab]=useState<UniverseTab>('atlas')
+  const [universeGrade,setUniverseGrade]=useState<number|undefined>(undefined)
   const [session,setSession]=useState<Session|null>(null)
   const [authReady,setAuthReady]=useState(false)
   const [profile,setProfile]=useState<Profile|null>(null)
@@ -56,12 +65,10 @@ export default function App(){
   const [overview,setOverview]=useState<Record<string,number>>({})
   const [adminQuestions,setAdminQuestions]=useState<AdminQuestion[]>([])
   const [adminSearch,setAdminSearch]=useState('')
-  const [trackFilter,setTrackFilter]=useState<'all'|Track>('all')
   const [statusFilter,setStatusFilter]=useState('all')
   const [classes,setClasses]=useState<SchoolClass[]>([])
   const [subjects,setSubjects]=useState<Subject[]>([])
   const [topics,setTopics]=useState<Topic[]>([])
-  const [examCategories,setExamCategories]=useState<ExamCategory[]>([])
   const [editor,setEditor]=useState<EditorState>(emptyEditor)
   const [editorBusy,setEditorBusy]=useState(false)
   const [editorMessage,setEditorMessage]=useState('')
@@ -69,7 +76,6 @@ export default function App(){
   const [guardians,setGuardians]=useState<GuardianRow[]>([])
   const [guardianNotes,setGuardianNotes]=useState<Record<string,string>>({})
 
-  const [studyTrack,setStudyTrack]=useState<Track>('k12')
   const [studyClass,setStudyClass]=useState('')
   const [studySubject,setStudySubject]=useState('')
   const [studyTopic,setStudyTopic]=useState('')
@@ -112,18 +118,22 @@ export default function App(){
   },[session?.user.id])
 
   const go=useCallback((next:Screen)=>{setScreen(next);setAuthError('');setAuthMessage('');window.scrollTo({top:0,behavior:'smooth'})},[])
+  const openUniverse=useCallback((tab:UniverseTab='atlas',grade?:number)=>{setUniverseTab(tab);setUniverseGrade(grade);go('home')},[go])
   const openAuth=(mode:'login'|'signup')=>{setAuthMode(mode);setPassword('');setAuthError('');setAuthMessage('');go(mode)}
 
   const loadTaxonomy=useCallback(async()=>{
-    if(!supabase)return
-    const [c,s,t,e]=await Promise.all([
+    if(!supabase)return [] as SchoolClass[]
+    const [c,s,t]=await Promise.all([
       supabase.from('school_classes').select('id,class_number,stage,display_name').order('class_number'),
-      supabase.from('subjects').select('id,name,track,school_class_id,display_order').order('display_order'),
+      supabase.from('subjects').select('id,name,track,school_class_id,display_order').eq('track','k12').order('display_order'),
       supabase.from('topics').select('id,subject_id,name,slug,display_order').order('display_order'),
-      supabase.from('exam_categories').select('id,name,slug').eq('is_active',true).order('sort_order'),
     ])
-    if(c.error||s.error||t.error||e.error)throw c.error||s.error||t.error||e.error
-    setClasses(arr<SchoolClass>(c.data));setSubjects(arr<Subject>(s.data));setTopics(arr<Topic>(t.data));setExamCategories(arr<ExamCategory>(e.data))
+    if(c.error||s.error||t.error)throw c.error||s.error||t.error
+    const loadedClasses=arr<SchoolClass>(c.data)
+    const allowedSubjects=arr<Subject>(s.data).filter(sub=>isMathOrEnglish(sub.name))
+    const allowedSubjectIds=new Set(allowedSubjects.map(sub=>sub.id))
+    setClasses(loadedClasses);setSubjects(allowedSubjects);setTopics(arr<Topic>(t.data).filter(tp=>allowedSubjectIds.has(tp.subject_id)))
+    return loadedClasses
   },[])
 
   const loadAdmin=useCallback(async()=>{
@@ -133,7 +143,7 @@ export default function App(){
       const [o,q]=await Promise.all([
         supabase.rpc('admin_get_overview'),
         supabase.rpc('admin_list_questions',{
-          p_track:trackFilter==='all'?null:trackFilter,
+          p_track:'k12',
           p_status:statusFilter==='all'?null:statusFilter,
           p_search:adminSearch.trim()||null,p_limit:100,p_offset:0,
         }),
@@ -143,7 +153,7 @@ export default function App(){
       setAdminQuestions(arr<AdminQuestion>(q.data))
       await loadTaxonomy()
     }catch(e){setAdminError(errText(e))}finally{setAdminBusy(false)}
-  },[isAdmin,trackFilter,statusFilter,adminSearch,loadTaxonomy])
+  },[isAdmin,statusFilter,adminSearch,loadTaxonomy])
 
   const loadContacts=useCallback(async()=>{
     if(!supabase||!isAdmin)return
@@ -217,12 +227,18 @@ export default function App(){
     setMarketingMessage(optIn?'Your optional adult update preference was saved.':'You have been removed from promotional contact.')
   }
 
-  const openStudy=async(track:Track)=>{
+  const openStudy=async(classNumber?:number)=>{
     if(!session){openAuth('login');return}
     if(!isAdmin&&profile?.age_group==='under_18'&&profile.guardian_consent_status!=='verified'){go('account');return}
-    setStudyTrack(track);setStudyClass('');setStudySubject('');setStudyTopic('');setQuestions([]);setPracticeSession(null);setAnswerResult(null);setStudyError('')
+    setStudyClass('');setStudySubject('');setStudyTopic('');setQuestions([]);setPracticeSession(null);setAnswerResult(null);setStudyError('')
     go('study')
-    try{await loadTaxonomy()}catch(e){setStudyError(errText(e))}
+    try{
+      const loadedClasses=await loadTaxonomy()
+      if(classNumber){
+        const match=loadedClasses.find(c=>c.class_number===classNumber)
+        if(match)setStudyClass(match.id)
+      }
+    }catch(e){setStudyError(errText(e))}
   }
   const currentQuestion=questions[questionIndex]
 
@@ -231,7 +247,7 @@ export default function App(){
     setStudyTopic(topicId);setStudyBusy(true);setStudyError('');setQuestions([]);setPracticeSession(null);setQuestionIndex(0);setAnswerResult(null);setChosenOption('');setAnswerText('');setStats({answered:0,correct:0,incorrect:0,review:0,marks:0});setFinished(false)
     try{
       const [sessionRes,qRes]=await Promise.all([
-        supabase.from('practice_sessions').insert({track:studyTrack,session_type:'practice'}).select('id').single(),
+        supabase.from('practice_sessions').insert({track:'k12',session_type:'practice'}).select('id').single(),
         supabase.from('questions').select('id,prompt,question_type,difficulty,marks,negative_marks,question_options(id,option_text,sort_order)').eq('topic_id',topicId).eq('status','published').order('created_at'),
       ])
       if(sessionRes.error||qRes.error)throw sessionRes.error||qRes.error
@@ -280,7 +296,7 @@ export default function App(){
         options:editor.question_type==='mcq'?editor.options.map(text=>({text:text.trim()})):[],
         correct_option_index:editor.question_type==='mcq'?editor.correct_option_index:null,
         accepted_answers:editor.question_type==='numerical'?accepted:[],explanation:editor.explanation,
-        exam_category_ids:editor.exam_category_ids,
+        exam_category_ids:[],
       }
       const {data,error}=await supabase.rpc('admin_save_question',{p_payload:payload})
       if(error)throw error
@@ -317,7 +333,7 @@ export default function App(){
       <section className="auth-card auth-card-wide">
         <div className="eyebrow">{signup?'A FRESH START FOR LEARNING':'WELCOME BACK'}</div>
         <h1>{signup?'Create your account.':'Sign in to learn.'}</h1>
-        <p className="auth-intro">{signup?'Join a free learning space for K–12 and GK & GS practice.':'Continue your practice and keep track of your progress.'}</p>
+        <p className="auth-intro">{signup?'Join a free K–12 school learning space for Classes 1 to 12.':'Continue your school practice and keep track of your progress.'}</p>
         {!isSupabaseConfigured&&<div className="auth-alert">Supabase is not configured in this deployment. Check Cloudflare production variables.</div>}
         <form className="auth-form" onSubmit={submitAuth}>
           {signup&&<>
@@ -349,7 +365,7 @@ export default function App(){
         <p className="auth-switch">{signup?'Already registered?':'New to SYNAPTYL?'} <button type="button" onClick={()=>openAuth(signup?'login':'signup')}>{signup?'Sign in':'Create an account'}</button></p>
         <button className="back-home" type="button" onClick={()=>go('home')}>← Back to homepage</button>
       </section>
-      <p className="auth-footnote">SYNAPTYL · Practice. Progress. Master.</p>
+      <p className="auth-footnote">SYNAPTYL · K–12 School Practice</p>
     </main>
   }
 
@@ -359,37 +375,35 @@ export default function App(){
     return <main className="admin-shell">
       <aside className="admin-sidebar"><a className="brand" href="/" onClick={e=>{e.preventDefault();go('home')}}><span className="brand-mark">S</span><span>SYNAPTYL</span></a><div className="admin-label">SUPER ADMIN</div>
         <nav className="admin-nav">{tabs.map(([tab,icon,label])=><button key={tab} type="button" className={adminTab===tab?'active':''} onClick={()=>setAdminTab(tab)}><span>{icon}</span>{label}</button>)}</nav>
-        <div className="admin-sidebar-bottom"><button type="button" onClick={()=>go('account')}>← Student view</button><button type="button" onClick={signOut}>Sign out</button></div>
+        <div className="admin-sidebar-bottom"><button type="button" onClick={()=>openUniverse('creator')}>★ Mission Creator</button><button type="button" onClick={()=>go('account')}>← Student view</button><button type="button" onClick={signOut}>Sign out</button></div>
       </aside>
       <section className="admin-main">
-        <header className="admin-topbar"><div><div className="eyebrow">SYNAPTYL CONTROL CENTRE</div><h1>{adminTab==='overview'?'Overview':adminTab==='questions'?'Question bank':adminTab==='editor'?(editor.id?'Edit question':'Create question'):adminTab==='topics'?'Topics and chapters':adminTab==='contacts'?'Adult marketing opt-ins':'Guardian verification'}</h1></div><div className="admin-user"><span className="admin-avatar">A</span><div><b>Super Admin</b><small>{profile?.username||session?.user.email}</small></div></div></header>
+        <header className="admin-topbar"><div><div className="eyebrow">SYNAPTYL K–12 CONTROL CENTRE</div><h1>{adminTab==='overview'?'Overview':adminTab==='questions'?'Question bank':adminTab==='editor'?(editor.id?'Edit question':'Create question'):adminTab==='topics'?'Topics and chapters':adminTab==='contacts'?'Adult marketing opt-ins':'Guardian verification'}</h1></div><div className="admin-user"><span className="admin-avatar">A</span><div><b>Super Admin</b><small>{profile?.username||session?.user.email}</small></div></div></header>
         {adminError&&<div className="admin-error">{adminError}<button type="button" onClick={()=>setAdminError('')}>Dismiss</button></div>}
         {adminBusy&&<div className="admin-loading">Updating workspace…</div>}
         {adminTab==='overview'&&<div className="admin-content">
-          <div className="admin-welcome"><div><small>YOUR PLATFORM AT A GLANCE</small><h2>Build a better learning experience.</h2><p>Manage both SYNAPTYL learning tracks from one place.</p></div><button className="button primary" type="button" onClick={()=>{setEditor({...emptyEditor,class_id:classes[0]?.id||''});setAdminTab('editor')}}>＋ Add a question</button></div>
-          <div className="stat-grid">{[['Total learners',overview.total_users??0,'Registered accounts'],['Total questions',overview.total_questions??0,'Across both tracks'],['Published',overview.published_questions??0,'Visible to eligible learners'],['Drafts',overview.draft_questions??0,'Awaiting review']].map(([label,value,sub])=><div className="stat-card" key={String(label)}><small>{label}</small><strong>{Number(value).toLocaleString()}</strong><span>{sub}</span></div>)}</div>
+          <div className="admin-welcome"><div><small>YOUR PLATFORM AT A GLANCE</small><h2>Build a better K–12 learning experience.</h2><p>Manage Classes 1–12 subjects, chapters, and practice questions from one place.</p></div><button className="button primary" type="button" onClick={()=>{setEditor({...emptyEditor,class_id:classes[0]?.id||''});setAdminTab('editor')}}>＋ Add a question</button></div>
+          <div className="stat-grid">{[['Total learners',overview.total_users??0,'Registered accounts'],['K–12 questions',overview.k12_questions??overview.total_questions??0,'Across Classes 1–12'],['Published',overview.published_questions??0,'Visible to eligible learners'],['Drafts',overview.draft_questions??0,'Awaiting review']].map(([label,value,sub])=><div className="stat-card" key={String(label)}><small>{label}</small><strong>{Number(value).toLocaleString()}</strong><span>{sub}</span></div>)}</div>
           <div className="admin-split-grid">
-            <div className="admin-panel"><div className="panel-heading"><div><small>LEARNING TRACKS</small><h3>Content coverage</h3></div></div><div className="track-count"><div><span className="track-dot purple-dot"/><b>K–12 questions</b></div><strong>{overview.k12_questions??0}</strong></div><div className="track-count"><div><span className="track-dot green-dot"/><b>GK &amp; GS questions</b></div><strong>{overview.gkgs_questions??0}</strong></div><div className="track-count"><div><span className="track-dot grey-dot"/><b>Archived</b></div><strong>{overview.archived_questions??0}</strong></div></div>
+            <div className="admin-panel"><div className="panel-heading"><div><small>K–12 CURRICULUM</small><h3>Content coverage</h3></div></div><div className="track-count"><div><span className="track-dot purple-dot"/><b>K–12 questions</b></div><strong>{overview.k12_questions??0}</strong></div><div className="track-count"><div><span className="track-dot green-dot"/><b>Published</b></div><strong>{overview.published_questions??0}</strong></div><div className="track-count"><div><span className="track-dot grey-dot"/><b>Archived</b></div><strong>{overview.archived_questions??0}</strong></div></div>
             <div className="admin-panel"><div className="panel-heading"><div><small>ACCOUNT SAFETY</small><h3>Consent review</h3></div></div><div className="track-count"><div><span className="track-dot amber-dot"/><b>Guardian checks pending</b></div><strong>{overview.guardian_verification_pending??0}</strong></div><div className="track-count"><div><span className="track-dot green-dot"/><b>Adult marketing opt-ins</b></div><strong>{overview.adult_marketing_opt_ins??overview.marketing_opt_ins??0}</strong></div><p className="panel-footnote">Promotional contacts are restricted to adults who explicitly opted in. Under-18 contacts are not included in the marketing list.</p><button className="text-action" type="button" onClick={()=>setAdminTab('guardians')}>Review guardian requests →</button></div>
           </div>
-          <div className="admin-panel quick-panel"><div><small>QUICK ACTIONS</small><h3>What would you like to do?</h3></div><div className="quick-actions"><button type="button" onClick={()=>{setEditor({...emptyEditor,class_id:classes[0]?.id||''});setAdminTab('editor')}}><b>＋</b><span><strong>Add a question</strong><small>Create MCQ, written or numerical</small></span></button><button type="button" onClick={()=>setAdminTab('questions')}><b>▤</b><span><strong>Manage question bank</strong><small>Edit, publish or archive content</small></span></button><button type="button" onClick={()=>setAdminTab('contacts')}><b>◎</b><span><strong>Adult opt-ins</strong><small>Review explicit promotional consent</small></span></button></div></div>
+          <div className="admin-panel quick-panel"><div><small>QUICK ACTIONS</small><h3>What would you like to do?</h3></div><div className="quick-actions"><button type="button" onClick={()=>{setEditor({...emptyEditor,class_id:classes[0]?.id||''});setAdminTab('editor')}}><b>＋</b><span><strong>Add a question</strong><small>Create MCQ, written or numerical</small></span></button><button type="button" onClick={()=>setAdminTab('questions')}><b>▤</b><span><strong>Manage question bank</strong><small>Edit, publish or archive K–12 content</small></span></button><button type="button" onClick={()=>setAdminTab('topics')}><b>≡</b><span><strong>Manage chapters</strong><small>Add or rename class topics</small></span></button></div></div>
         </div>}
-        {adminTab==='questions'&&<div className="admin-content"><div className="table-toolbar"><div><h2>Question library</h2><p>Search and manage K–12 and GK &amp; GS content.</p></div><button className="button primary" type="button" onClick={()=>{setEditor({...emptyEditor,class_id:classes[0]?.id||''});setAdminTab('editor')}}>＋ Create question</button></div>
-          <div className="filter-bar"><input value={adminSearch} onChange={e=>setAdminSearch(e.target.value)} placeholder="Search question, subject or topic…"/><select value={trackFilter} onChange={e=>setTrackFilter(e.target.value as 'all'|Track)}><option value="all">All tracks</option><option value="k12">K–12</option><option value="gk_gs">GK &amp; GS</option></select><select value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}><option value="all">All statuses</option><option value="draft">Draft</option><option value="published">Published</option><option value="archived">Archived</option></select><button className="button secondary" type="button" onClick={loadAdmin}>Apply</button></div>
-          <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Question</th><th>Track</th><th>Type</th><th>Difficulty</th><th>Status</th><th>Actions</th></tr></thead><tbody>
-            {adminQuestions.map(q=><tr key={q.id}><td><b>{q.prompt.length>105?q.prompt.slice(0,105)+'…':q.prompt}</b><small>{q.subject_name} · {q.topic_name}{q.class_number?' · Class '+q.class_number:''}</small></td><td><span className={'track-pill '+q.track}>{q.track==='k12'?'K–12':'GK & GS'}</span></td><td>{q.question_type.toUpperCase()}</td><td>{q.difficulty}</td><td><span className={'status-pill '+q.status}>{q.status}</span></td><td><div className="row-actions"><button type="button" onClick={()=>{const opts=(q.options||[]).map(o=>o.text||o.option_text||'');setEditor({id:q.id,track:q.track,class_id:q.track==='k12'?(classes.find(c=>c.class_number===q.class_number)?.id||''):'',subject_id:q.subject_id,topic_id:q.topic_id,question_type:q.question_type,prompt:q.prompt,difficulty:q.difficulty,status:q.status==='published'?'published':'draft',marks:String(q.marks??1),negative_marks:String(q.negative_marks??0),options:opts.length?opts:['','','',''],correct_option_index:Math.max(0,(q.options||[]).findIndex(o=>o.id===q.correct_option_id)),accepted_answers:(q.accepted_answers||[]).join('\n'),explanation:q.explanation||'',exam_category_ids:q.exam_category_ids||[]});setAdminTab('editor')}}>Edit</button>{q.status!=='archived'&&<button type="button" className="danger-link" onClick={()=>archiveQuestion(q.id)}>Archive</button>}</div></td></tr>)}
-            {adminQuestions.length===0&&<tr><td colSpan={6} className="empty-cell">No matching questions yet. Create your first question.</td></tr>}
+        {adminTab==='questions'&&<div className="admin-content"><div className="table-toolbar"><div><h2>K–12 question library</h2><p>Search and manage questions across Classes 1 to 12.</p></div><button className="button primary" type="button" onClick={()=>{setEditor({...emptyEditor,class_id:classes[0]?.id||''});setAdminTab('editor')}}>＋ Create question</button></div>
+          <div className="filter-bar"><input value={adminSearch} onChange={e=>setAdminSearch(e.target.value)} placeholder="Search question, subject or chapter…"/><select value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}><option value="all">All statuses</option><option value="draft">Draft</option><option value="published">Published</option><option value="archived">Archived</option></select><button className="button secondary" type="button" onClick={loadAdmin}>Apply</button></div>
+          <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Question</th><th>Class</th><th>Type</th><th>Difficulty</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+            {adminQuestions.map(q=><tr key={q.id}><td><b>{q.prompt.length>105?q.prompt.slice(0,105)+'…':q.prompt}</b><small>{q.subject_name} · {q.topic_name}</small></td><td>{q.class_number?'Class '+q.class_number:'K–12'}</td><td>{q.question_type.toUpperCase()}</td><td>{q.difficulty}</td><td><span className={'status-pill '+q.status}>{q.status}</span></td><td><div className="row-actions"><button type="button" onClick={()=>{const opts=(q.options||[]).map(o=>o.text||o.option_text||'');setEditor({id:q.id,track:'k12',class_id:classes.find(c=>c.class_number===q.class_number)?.id||'',subject_id:q.subject_id,topic_id:q.topic_id,question_type:q.question_type,prompt:q.prompt,difficulty:q.difficulty,status:q.status==='published'?'published':'draft',marks:String(q.marks??1),negative_marks:String(q.negative_marks??0),options:opts.length?opts:['','','',''],correct_option_index:Math.max(0,(q.options||[]).findIndex(o=>o.id===q.correct_option_id)),accepted_answers:(q.accepted_answers||[]).join('\n'),explanation:q.explanation||''});setAdminTab('editor')}}>Edit</button>{q.status!=='archived'&&<button type="button" className="danger-link" onClick={()=>archiveQuestion(q.id)}>Archive</button>}</div></td></tr>)}
+            {adminQuestions.length===0&&<tr><td colSpan={6} className="empty-cell">No matching K–12 questions yet. Create your first question.</td></tr>}
           </tbody></table></div><p className="table-footnote">Answer keys and grading rules stay in the protected database schema and are managed through admin-only functions.</p>
         </div>}
-        {adminTab==='editor'&&<div className="admin-content"><div className="table-toolbar"><div><h2>{editor.id?'Edit question':'Create a question'}</h2><p>Build content for both learning tracks.</p></div><button className="button secondary" type="button" onClick={()=>setAdminTab('questions')}>← Question bank</button></div>
+        {adminTab==='editor'&&<div className="admin-content"><div className="table-toolbar"><div><h2>{editor.id?'Edit question':'Create a K–12 question'}</h2><p>Add content for Classes 1 to 12 by subject and chapter.</p></div><button className="button secondary" type="button" onClick={()=>setAdminTab('questions')}>← Question bank</button></div>
           <form className="question-editor" onSubmit={saveQuestion}>
-            <div className="editor-section"><div className="editor-heading"><span>01</span><div><h3>Learning location</h3><p>Choose where this question belongs.</p></div></div><div className="editor-fields">
-              <label>Learning track<select value={editor.track} onChange={e=>setEditor({...editor,track:e.target.value as Track,class_id:'',subject_id:'',topic_id:''})}><option value="k12">K–12 school learning</option><option value="gk_gs">GK &amp; GS competitive exams</option></select></label>
-              {editor.track==='k12'&&<label>Class<select required value={editor.class_id} onChange={e=>setEditor({...editor,class_id:e.target.value,subject_id:'',topic_id:''})}><option value="">Select class</option>{classes.map(c=><option key={c.id} value={c.id}>{c.display_name}</option>)}</select></label>}
-              <label>Subject<select required value={editor.subject_id} onChange={e=>setEditor({...editor,subject_id:e.target.value,topic_id:''})}><option value="">Select subject</option>{subjects.filter(s=>s.track===editor.track&&(editor.track==='gk_gs'||s.school_class_id===editor.class_id)).map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
-              <label>Topic<select required value={editor.topic_id} onChange={e=>setEditor({...editor,topic_id:e.target.value})}><option value="">Select topic</option>{topics.filter(t=>t.subject_id===editor.subject_id).map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
-            </div>
-            {editor.track==='gk_gs'&&<div className="exam-tags-editor"><small>ASSOCIATE EXAM CATEGORIES</small><div>{examCategories.map(x=><label className="check-chip" key={x.id}><input type="checkbox" checked={editor.exam_category_ids.includes(x.id)} onChange={e=>setEditor({...editor,exam_category_ids:e.target.checked?[...editor.exam_category_ids,x.id]:editor.exam_category_ids.filter(id=>id!==x.id)})}/>{x.name}</label>)}</div></div>}</div>
+            <div className="editor-section"><div className="editor-heading"><span>01</span><div><h3>Class &amp; chapter</h3><p>Choose the K–12 class, subject, and chapter for this question.</p></div></div><div className="editor-fields">
+              <label>Class<select required value={editor.class_id} onChange={e=>setEditor({...editor,class_id:e.target.value,subject_id:'',topic_id:''})}><option value="">Select class</option>{classes.map(c=><option key={c.id} value={c.id}>{c.display_name}</option>)}</select></label>
+              <label>Subject<select required value={editor.subject_id} onChange={e=>setEditor({...editor,subject_id:e.target.value,topic_id:''})}><option value="">Select subject</option>{subjects.filter(s=>s.track==='k12'&&s.school_class_id===editor.class_id).map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+              <label>Topic / chapter<select required value={editor.topic_id} onChange={e=>setEditor({...editor,topic_id:e.target.value})}><option value="">Select chapter</option>{topics.filter(t=>t.subject_id===editor.subject_id).map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
+            </div></div>
             <div className="editor-section"><div className="editor-heading"><span>02</span><div><h3>Question content</h3><p>Write the prompt and select response type.</p></div></div><div className="editor-fields"><label>Question type<select value={editor.question_type} onChange={e=>setEditor({...editor,question_type:e.target.value as EditorState['question_type']})}><option value="mcq">Multiple choice (MCQ)</option><option value="written">Written answer</option><option value="numerical">Numerical answer</option></select></label><label>Difficulty<select value={editor.difficulty} onChange={e=>setEditor({...editor,difficulty:e.target.value})}><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option></select></label></div>
               <label className="full-field">Question / prompt<textarea rows={4} required value={editor.prompt} onChange={e=>setEditor({...editor,prompt:e.target.value})} placeholder="Write the complete question…"/></label>
               {editor.question_type==='mcq'?<div className="options-editor"><div className="inline-heading"><b>Answer options</b><small>Select the correct option.</small></div>{editor.options.map((opt,i)=><div className="option-editor-row" key={i}><label className="correct-radio"><input type="radio" name="correct-option" checked={editor.correct_option_index===i} onChange={()=>setEditor({...editor,correct_option_index:i})}/><span>{String.fromCharCode(65+i)}</span></label><input value={opt} required placeholder={'Option '+String.fromCharCode(65+i)} onChange={e=>setEditor({...editor,options:editor.options.map((x,j)=>i===j?e.target.value:x)})}/>{editor.options.length>2&&<button type="button" onClick={()=>setEditor({...editor,options:editor.options.filter((_,j)=>j!==i),correct_option_index:0})}>×</button>}</div>)}<button type="button" className="add-option" onClick={()=>setEditor({...editor,options:[...editor.options,'']})}>＋ Add another option</button></div>
@@ -412,13 +426,16 @@ export default function App(){
     const display=profile?.display_name||session?.user.email||'Learner'
     const guardianPending=profile?.age_group==='under_18'&&profile.guardian_consent_status!=='verified'
     return <main className="account-page"><header className="site-header account-header"><a className="brand" href="/" onClick={e=>{e.preventDefault();go('home')}}><span className="brand-mark">S</span><span>SYNAPTYL</span></a><div className="account-header-actions">{isAdmin&&<button className="header-admin" type="button" onClick={()=>{setAdminTab('overview');go('admin')}}>Admin console ↗</button>}<button className="header-link" type="button" onClick={signOut}>Sign out</button></div></header>
-      <section className="account-content"><div className="eyebrow">YOUR LEARNING SPACE</div><h1>Welcome, <em>{display}</em>.</h1><p className="hero-description">Your SYNAPTYL account is ready. Choose a learning area to continue.</p>
+      <section className="account-content"><div className="eyebrow">YOUR K–12 LEARNING SPACE</div><h1>Welcome, <em>{display}</em>.</h1><p className="hero-description">Choose your school stage below to start chapter-wise K–12 practice.</p>
         <div className="student-identity"><div className="student-avatar">{display.slice(0,1).toUpperCase()}</div><div><small>YOUR ASSIGNED USERNAME</small><b>{profile?.username||'Preparing username…'}</b><span>{session?.user.email}</span></div><span className="free-pill">FREE ACCOUNT</span></div>
         {guardianPending?<div className="guardian-pending"><div className="pending-icon">!</div><div><b>Guardian verification is pending</b><p>Learning access for this under-18 account is held until a parent or legal guardian is independently verified. Guardian contact details are used for account-safety communication, not promotional advertising.</p></div></div>
-        :<div className="account-paths"><button type="button" className="account-path-card" onClick={()=>openStudy('k12')}><span className="path-icon">✳</span><small>SCHOOL LEARNING</small><h2>K–12</h2><p>Explore class-wise learning from Primary to Senior Secondary.</p><b>Explore K–12 →</b></button><button type="button" className="account-path-card" onClick={()=>openStudy('gk_gs')}><span className="path-icon">⌁</span><small>COMPETITIVE EXAMS</small><h2>GK &amp; GS</h2><p>Practise General Knowledge and General Studies topic by topic.</p><b>Explore GK &amp; GS →</b></button></div>}
+        :<>
+          <div className="account-settings-card"><div><small>GAMIFIED LEARNING UNIVERSE</small><h3>Explore K–12 Worlds, Missions &amp; Boss Battles</h3><p>Launch interactive subject maps, complete daily quests, unlock badges, and build adaptive mastery.</p></div><div className="account-consent-actions"><button className="button primary" type="button" onClick={()=>openUniverse('atlas')}>Open Adventure Atlas →</button><button className="button secondary" type="button" onClick={()=>openUniverse('quests')}>Quests &amp; Mastery</button></div></div>
+          <div className="account-paths">{ACCOUNT_STAGES.map(st=><button key={st.label} type="button" className="account-path-card" onClick={()=>void openStudy(st.startClass)}><small>{st.range.toUpperCase()}</small><h2>{st.label}</h2><p>{st.desc}</p><b>Open chapter bank →</b></button>)}</div>
+        </>}
         {!guardianPending&&<ProgressPanel/>}
         {profile?.age_group==='18_plus'&&<div className="account-settings-card"><div><small>COMMUNICATION PREFERENCES</small><h3>Optional adult updates</h3><p>Choose whether SYNAPTYL may send occasional product announcements and learning-resource updates.</p></div><div className="account-consent-control"><label className="check-row"><input type="checkbox" checked={Boolean(profile.marketing_opt_in)} onChange={e=>setProfile({...profile,marketing_opt_in:e.target.checked})}/> I agree to receive optional updates.</label><div className="channel-picks">{['email','sms','whatsapp'].map(ch=><label className="check-chip" key={ch}><input type="checkbox" checked={marketingChannels.includes(ch)} onChange={()=>toggleChannel(ch)}/>{ch.toUpperCase()}</label>)}</div><div className="account-consent-actions"><button className="button secondary" type="button" disabled={marketingBusy} onClick={()=>saveMarketing(false)}>Withdraw consent</button><button className="button primary" type="button" disabled={marketingBusy} onClick={()=>saveMarketing(true)}>Save preference</button></div>{marketingMessage&&<small className="form-feedback">{marketingMessage}</small>}</div></div>}
-        <div className="account-note">SYNAPTYL is free for every learner. New questions are added regularly, so check back often.</div>{isAdmin&&<button type="button" className="admin-shortcut" onClick={()=>{setAdminTab('overview');go('admin')}}>Open Super Admin dashboard →</button>}
+        <div className="account-note">SYNAPTYL is free for every K–12 learner across Classes 1 to 12. New chapter questions are added regularly.</div>{isAdmin&&<button type="button" className="admin-shortcut" onClick={()=>{setAdminTab('overview');go('admin')}}>Open Super Admin dashboard →</button>}
       </section></main>
   }
 
@@ -426,16 +443,16 @@ export default function App(){
     const selectedClass=classes.find(c=>c.id===studyClass)
     const selectedSubject=subjects.find(s=>s.id===studySubject)
     const current=questions[questionIndex]
-    const visibleSubjects=subjects.filter(s=>s.track===studyTrack&&(studyTrack==='gk_gs'||s.school_class_id===studyClass))
+    const visibleSubjects=subjects.filter(s=>s.track==='k12'&&s.school_class_id===studyClass)
     const visibleTopics=topics.filter(t=>t.subject_id===studySubject)
     return <main className="study-page"><header className="site-header account-header"><a className="brand" href="/" onClick={e=>{e.preventDefault();go('home')}}><span className="brand-mark">S</span><span>SYNAPTYL</span></a><div className="account-header-actions"><button className="header-link" type="button" onClick={()=>go('account')}>My learning</button><button className="header-link" type="button" onClick={signOut}>Sign out</button></div></header>
-      <section className="study-content"><button className="back-link" type="button" onClick={()=>go('account')}>← Back to learning space</button><div className="eyebrow">{studyTrack==='k12'?'SCHOOL LEARNING':'COMPETITIVE EXAM PREPARATION'}</div><h1>{studyTrack==='k12'?'K–12 practice.':'GK & GS practice.'}</h1><p className="study-intro">Choose a class or topic to find published questions and start practising.</p>
-        <div className="study-selectors">{studyTrack==='k12'&&<label>Class<select value={studyClass} onChange={e=>{setStudyClass(e.target.value);setStudySubject('');setStudyTopic('');setQuestions([])}}><option value="">Select class</option>{classes.map(c=><option key={c.id} value={c.id}>{c.display_name}</option>)}</select></label>}<label>Subject<select value={studySubject} disabled={studyTrack==='k12'&&!studyClass} onChange={e=>{setStudySubject(e.target.value);setStudyTopic('');setQuestions([])}}><option value="">Select subject</option>{visibleSubjects.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label><label>Topic<select value={studyTopic} disabled={!studySubject} onChange={e=>loadTopic(e.target.value)}><option value="">Select topic</option>{visibleTopics.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label></div>
+      <section className="study-content"><button className="back-link" type="button" onClick={()=>go('account')}>← Back to learning space</button><div className="eyebrow">SCHOOL LEARNING · CLASSES 1–12</div><h1>K–12 practice.</h1><p className="study-intro">Choose your class, subject, and chapter to find published questions and start practising.</p>
+        <div className="study-selectors"><label>Class<select value={studyClass} onChange={e=>{setStudyClass(e.target.value);setStudySubject('');setStudyTopic('');setQuestions([])}}><option value="">Select class</option>{classes.map(c=><option key={c.id} value={c.id}>{c.display_name}</option>)}</select></label><label>Subject<select value={studySubject} disabled={!studyClass} onChange={e=>{setStudySubject(e.target.value);setStudyTopic('');setQuestions([])}}><option value="">Select subject</option>{visibleSubjects.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label><label>Chapter / topic<select value={studyTopic} disabled={!studySubject} onChange={e=>loadTopic(e.target.value)}><option value="">Select chapter</option>{visibleTopics.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label></div>
         <div className="selected-path">{selectedClass?.display_name||''}{selectedSubject?' / '+selectedSubject.name:''}</div>
         {studyError&&<div className="auth-alert error">{studyError}</div>}{studyBusy&&<div className="empty-state">Loading practice questions…</div>}
-        {!studyTopic&&!studyBusy&&<div className="study-empty"><div className="empty-illustration">✳</div><h2>Choose where to begin.</h2><p>Select a class or learning area, then pick a topic to see available questions.</p></div>}
-        {studyTopic&&!studyBusy&&questions.length===0&&!studyError&&<div className="study-empty"><h2>Questions coming soon.</h2><p>This topic has not been populated yet.</p></div>}
-        {finished&&<section className="practice-card practice-summary"><div className="practice-topline"><span>TOPIC COMPLETE</span></div><h2>{stats.correct} of {stats.correct+stats.incorrect} correct</h2>{stats.correct+stats.incorrect>0&&<div className="practice-progress"><span style={{width:(stats.correct/Math.max(1,stats.correct+stats.incorrect)*100)+'%'}}/></div>}<div className="summary-stats"><div><strong>{stats.answered}</strong><span>answered</span></div><div><strong>{stats.correct}</strong><span>correct</span></div><div><strong>{stats.incorrect}</strong><span>to revise</span></div><div><strong>{stats.marks}</strong><span>marks</span></div></div>{stats.review>0&&<p className="study-intro">{stats.review} written answer{stats.review===1?' was':'s were'} saved for review.</p>}<div className="practice-actions"><button type="button" className="button secondary" onClick={()=>{setStudyTopic('');setQuestions([]);setFinished(false)}}>Choose another topic</button><button type="button" className="button primary" onClick={()=>void loadTopic(studyTopic)}>Practise again</button></div></section>}
+        {!studyTopic&&!studyBusy&&<div className="study-empty"><div className="empty-illustration">✳</div><h2>Choose where to begin.</h2><p>Select your class, subject, and chapter above to see available questions.</p></div>}
+        {studyTopic&&!studyBusy&&questions.length===0&&!studyError&&<div className="study-empty"><h2>Questions coming soon.</h2><p>This chapter has not been populated yet.</p></div>}
+        {finished&&<section className="practice-card practice-summary"><div className="practice-topline"><span>CHAPTER COMPLETE</span></div><h2>{stats.correct} of {stats.correct+stats.incorrect} correct</h2>{stats.correct+stats.incorrect>0&&<div className="practice-progress"><span style={{width:(stats.correct/Math.max(1,stats.correct+stats.incorrect)*100)+'%'}}/></div>}<div className="summary-stats"><div><strong>{stats.answered}</strong><span>answered</span></div><div><strong>{stats.correct}</strong><span>correct</span></div><div><strong>{stats.incorrect}</strong><span>to revise</span></div><div><strong>{stats.marks}</strong><span>marks</span></div></div>{stats.review>0&&<p className="study-intro">{stats.review} written answer{stats.review===1?' was':'s were'} saved for review.</p>}<div className="practice-actions"><button type="button" className="button secondary" onClick={()=>{setStudyTopic('');setQuestions([]);setFinished(false)}}>Choose another chapter</button><button type="button" className="button primary" onClick={()=>void loadTopic(studyTopic)}>Practise again</button></div></section>}
         {current&&!finished&&<section className="practice-card"><div className="practice-topline"><span>QUESTION {questionIndex+1} OF {questions.length}</span><span>{current.difficulty.toUpperCase()}</span></div><div className="practice-progress"><span style={{width:((questionIndex+1)/questions.length*100)+'%'}}/></div><div className="practice-meta"><span>{current.question_type.toUpperCase()}</span><span>{current.marks} mark{current.marks===1?'':'s'}</span></div><h2>{current.prompt}</h2>
           {current.question_type==='mcq'?<div className="practice-options">{current.question_options.map((opt,i)=><button key={opt.id} type="button" disabled={Boolean(answerResult)} className={'practice-option '+(chosenOption===opt.id?'selected':'')+(answerResult?.correct_option_id===opt.id?' right-answer':'')} onClick={()=>setChosenOption(opt.id)}><span>{String.fromCharCode(65+i)}</span>{opt.option_text||opt.text}</button>)}</div>:<label className="practice-answer-label">{current.question_type==='numerical'?'Your numerical answer':'Your written answer'}<textarea rows={current.question_type==='written'?5:2} value={answerText} disabled={Boolean(answerResult)} onChange={e=>setAnswerText(e.target.value)} placeholder="Type your answer here…"/></label>}
           {answerResult&&<div className={'answer-feedback '+(answerResult.status==='correct'?'correct':answerResult.status==='incorrect'?'incorrect':'review')}><b>{answerResult.status==='correct'?'Correct answer!':answerResult.status==='incorrect'?'Not quite. Review the explanation.':'Answer submitted for review.'}</b>{answerResult.marks_awarded!==null&&<span>Marks awarded: {answerResult.marks_awarded}</span>}{answerResult.explanation&&<p>{answerResult.explanation}</p>}{answerResult.status==='submitted_for_review'&&<p>Your written answer has been saved. Written answers are not automatically graded.</p>}</div>}
@@ -445,12 +462,16 @@ export default function App(){
   }
 
   return <Home
+    userKey={session?.user.id||'explorer'}
+    displayName={profile?.display_name||session?.user.email||null}
     signedIn={Boolean(session)}
     isAdmin={isAdmin}
+    initialGrade={universeGrade}
+    initialTab={universeTab}
     onSignIn={()=>openAuth('login')}
     onJoin={()=>openAuth('signup')}
     onAccount={()=>go('account')}
     onAdmin={()=>{setAdminTab('overview');go('admin')}}
-    onStudy={track=>void openStudy(track)}
+    onStudy={classNumber=>void openStudy(classNumber)}
   />
 }

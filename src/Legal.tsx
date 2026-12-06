@@ -93,7 +93,7 @@ function Terms() {
 
       <h2>The service</h2>
       <p>
-        {SITE.name} is a free practice platform for school learners and people preparing for competitive exams. We may add,
+        {SITE.name} is a free practice platform for K–12 school learners across Classes 1 to 12. We may add,
         change or remove features and content at any time.
       </p>
 
@@ -176,9 +176,14 @@ export default function Legal({ page }: { page: LegalPageName }) {
   return (
     <div className="hp">
       <header className="hp-header">
-        <a className="brand hp-brand" href="/" aria-label="SYNAPTYL home"><span className="hp-mark">S</span>SYNAPTYL</a>
-        <div className="hp-header-actions">
-          <a className="hp-btn hp-btn-quiet" href="/">Home</a>
+        <div className="hp-header-inner">
+          <a className="brand hp-brand" href="/" aria-label="SYNAPTYL home">
+            <span className="hp-mark" aria-hidden="true">S</span>
+            <span>SYNAPTYL</span>
+          </a>
+          <div className="hp-header-cta">
+            <a className="hp-btn hp-btn-quiet" href="/">Back to home</a>
+          </div>
         </div>
       </header>
       <main className="hp-legal">
@@ -186,14 +191,20 @@ export default function Legal({ page }: { page: LegalPageName }) {
         {page !== 'contact' && <p className="hp-legal-date">Last updated: {SITE.updated}</p>}
         {body[page]}
       </main>
-      <div className="hp-footer" role="contentinfo">
-        <nav aria-label="Footer">
-          <a href="/privacy">Privacy policy</a>
-          <a href="/terms">Terms of use</a>
-          <a href="/contact">Contact</a>
-        </nav>
-        <small>© {new Date().getFullYear()} {SITE.name}</small>
-      </div>
+      <footer className="hp-footer" role="contentinfo">
+        <div className="hp-container hp-footer-inner">
+          <a className="brand hp-brand" href="/" aria-label="SYNAPTYL home">
+            <span className="hp-mark" aria-hidden="true">S</span>
+            <span>SYNAPTYL</span>
+          </a>
+          <nav aria-label="Footer">
+            <a href="/privacy">Privacy policy</a>
+            <a href="/terms">Terms of use</a>
+            <a href="/contact">Contact</a>
+          </nav>
+          <small>© {new Date().getFullYear()} {SITE.name}. K–12 School Practice.</small>
+        </div>
+      </footer>
     </div>
   )
 }
