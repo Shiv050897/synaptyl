@@ -641,6 +641,44 @@ export function useGameUniverse(userKey: string) {
     }))
   }, [])
 
+  const awardPracticeXp = useCallback((xp: number, reason: string) => {
+    if (xp <= 0) return
+    const today = todayIso()
+    const yesterday = yesterdayIso()
+    setState((prev) => {
+      const prevStreak = prev.streak
+      let nextStreak = prevStreak.currentStreak
+      if (prevStreak.lastActiveDate !== today) {
+        nextStreak = prevStreak.lastActiveDate === yesterday ? prevStreak.currentStreak + 1 : 1
+      }
+      return {
+        ...prev,
+        streak: {
+          ...prevStreak,
+          currentStreak: nextStreak,
+          longestStreak: Math.max(prevStreak.longestStreak, nextStreak),
+          lastActiveDate: today,
+          dailyQuestionsToday:
+            prevStreak.lastActiveDate === today ? prevStreak.dailyQuestionsToday + 1 : 1,
+          weeklyXp: prevStreak.weeklyXp + xp,
+        },
+        xpTransactions: [
+          {
+            id: `xp-prac-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            sourceType: 'daily_quest' as const,
+            sourceId: `practice-${today}`,
+            idempotencyKey: `prac-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            xpDelta: xp,
+            achievementPointsDelta: 0,
+            label: reason,
+            createdAt: new Date().toISOString(),
+          },
+          ...prev.xpTransactions,
+        ].slice(0, 120),
+      }
+    })
+  }, [])
+
   return {
     worlds: WORLDS,
     missions: state.missions,
@@ -667,5 +705,6 @@ export function useGameUniverse(userKey: string) {
     claimQuestReward,
     saveMission,
     updateLevelRules,
+    awardPracticeXp,
   }
 }

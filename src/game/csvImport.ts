@@ -293,32 +293,36 @@ function rowsToQuestions(rows: string[][]): BulkImportResult {
   return { questions, errors }
 }
 
-export async function importQuestionsFromFile(file: File): Promise<BulkImportResult> {
+export async function extractSpreadsheetRows(file: File): Promise<{ rows: string[][]; error?: string }> {
   if (file.size > MAX_FILE_BYTES) {
-    return { questions: [], errors: ['File exceeds the 2 MB upload limit.'] }
+    return { rows: [], error: 'File exceeds the 2 MB upload limit.' }
   }
   const lower = file.name.toLowerCase()
   try {
     if (lower.endsWith('.xlsx')) {
       const buffer = await file.arrayBuffer()
-      const rows = await parseXlsxRows(buffer)
-      return rowsToQuestions(rows)
+      return { rows: await parseXlsxRows(buffer) }
     }
     if (lower.endsWith('.csv') || lower.endsWith('.tsv') || lower.endsWith('.txt')) {
       const text = await file.text()
-      const rows = parseDelimitedText(text)
-      return rowsToQuestions(rows)
+      return { rows: parseDelimitedText(text) }
     }
     return {
-      questions: [],
-      errors: ['Unsupported file type. Please upload a .csv, .tsv, or .xlsx Excel spreadsheet.'],
+      rows: [],
+      error: 'Unsupported file type. Please upload a .csv, .tsv, or .xlsx Excel spreadsheet.',
     }
   } catch (err) {
     return {
-      questions: [],
-      errors: [err instanceof Error ? err.message : 'Unable to parse spreadsheet file.'],
+      rows: [],
+      error: err instanceof Error ? err.message : 'Unable to parse spreadsheet file.',
     }
   }
+}
+
+export async function importQuestionsFromFile(file: File): Promise<BulkImportResult> {
+  const { rows, error } = await extractSpreadsheetRows(file)
+  if (error) return { questions: [], errors: [error] }
+  return rowsToQuestions(rows)
 }
 
 export const CSV_TEMPLATE_CONTENT = [

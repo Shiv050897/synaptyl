@@ -1,14 +1,21 @@
 import { useEffect, useState } from 'react'
 import {
   Award,
+  BarChart3,
+  BookOpenCheck,
   Compass,
   Flame,
   Hammer,
+  Layers,
   Sparkles,
   Target,
   Volume2,
   VolumeX,
 } from 'lucide-react'
+import { AnalyticsView } from '../qbank/AnalyticsView'
+import { DailyPracticeView } from '../qbank/DailyPracticeView'
+import { QuestionStudio } from '../qbank/QuestionStudio'
+import { useQuestionBank } from '../qbank/store'
 import { SITE } from '../siteConfig'
 import AchievementsView from './AchievementsView'
 import { useGameUniverse } from './engine'
@@ -20,7 +27,7 @@ import type { Mission, MissionLevel, WorldDefinition } from './types'
 import WorldMapView from './WorldMapView'
 import './game.css'
 
-export type UniverseTab = 'atlas' | 'quests' | 'vault' | 'creator'
+export type UniverseTab = 'daily' | 'atlas' | 'quests' | 'analytics' | 'vault' | 'studio' | 'creator'
 
 export interface GameUniverseProps {
   userKey: string
@@ -50,8 +57,10 @@ export default function GameUniverse({
   onClassicStudy,
 }: GameUniverseProps) {
   const universe = useGameUniverse(userKey)
+  const qbank = useQuestionBank(userKey, displayName || 'Learner')
   const [activeTab, setActiveTab] = useState<UniverseTab>(initialTab)
   const [muted, setMuted] = useState(() => isSoundMuted())
+  const [focusQuestionId, setFocusQuestionId] = useState<string | null>(null)
   const [activePlay, setActivePlay] = useState<{
     world: WorldDefinition
     missionId: string
@@ -101,7 +110,7 @@ export default function GameUniverse({
 
   return (
     <div className="gm-shell">
-      {/* Strict 3-zone header contract: Brand — 4-5 single-line links — 1 primary CTA */}
+      {/* Strict 3-zone header contract: Brand — 5 single-line links — 1 primary CTA */}
       <header className="gm-header">
         <div className="gm-header-inner">
           <a
@@ -123,6 +132,13 @@ export default function GameUniverse({
           <nav className="gm-nav" aria-label="Main navigation">
             <button
               type="button"
+              className={`gm-nav-link ${!activePlay && activeTab === 'daily' ? 'is-current' : ''}`}
+              onClick={() => switchTab('daily')}
+            >
+              Daily Practice
+            </button>
+            <button
+              type="button"
               className={`gm-nav-link ${!activePlay && activeTab === 'atlas' ? 'is-current' : ''}`}
               onClick={() => switchTab('atlas')}
             >
@@ -130,24 +146,17 @@ export default function GameUniverse({
             </button>
             <button
               type="button"
-              className={`gm-nav-link ${!activePlay && activeTab === 'quests' ? 'is-current' : ''}`}
-              onClick={() => switchTab('quests')}
+              className={`gm-nav-link ${!activePlay && activeTab === 'analytics' ? 'is-current' : ''}`}
+              onClick={() => switchTab('analytics')}
             >
-              Quests & Mastery
+              Analytics
             </button>
             <button
               type="button"
-              className={`gm-nav-link ${!activePlay && activeTab === 'vault' ? 'is-current' : ''}`}
-              onClick={() => switchTab('vault')}
+              className={`gm-nav-link ${!activePlay && activeTab === 'studio' ? 'is-current' : ''}`}
+              onClick={() => switchTab('studio')}
             >
-              Trophies
-            </button>
-            <button
-              type="button"
-              className={`gm-nav-link ${!activePlay && activeTab === 'creator' ? 'is-current' : ''}`}
-              onClick={() => switchTab('creator')}
-            >
-              Mission Creator
+              Question Studio
             </button>
             {signedIn ? (
               isAdmin ? (
@@ -168,7 +177,7 @@ export default function GameUniverse({
               className="gm-btn gm-btn-primary"
               onClick={signedIn ? onAccount : onJoin}
             >
-              {signedIn ? 'My Account' : 'Start Free'}
+              {signedIn ? 'My Account' : 'Register'}
             </button>
           </div>
         </div>
@@ -259,6 +268,16 @@ export default function GameUniverse({
               <button
                 type="button"
                 role="tab"
+                aria-selected={activeTab === 'daily'}
+                className={`gm-ws-tab ${activeTab === 'daily' ? 'is-active' : ''}`}
+                onClick={() => switchTab('daily')}
+              >
+                <BookOpenCheck size={16} aria-hidden="true" />
+                Daily Practice
+              </button>
+              <button
+                type="button"
+                role="tab"
                 aria-selected={activeTab === 'atlas'}
                 className={`gm-ws-tab ${activeTab === 'atlas' ? 'is-active' : ''}`}
                 onClick={() => switchTab('atlas')}
@@ -274,8 +293,18 @@ export default function GameUniverse({
                 onClick={() => switchTab('quests')}
               >
                 <Target size={16} aria-hidden="true" />
-                Quests & Mastery
+                Quests
                 {unclaimedQuests > 0 && <strong className="gm-ws-count gm-tabular">({unclaimedQuests})</strong>}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'analytics'}
+                className={`gm-ws-tab ${activeTab === 'analytics' ? 'is-active' : ''}`}
+                onClick={() => switchTab('analytics')}
+              >
+                <BarChart3 size={16} aria-hidden="true" />
+                Analytics
               </button>
               <button
                 type="button"
@@ -285,10 +314,23 @@ export default function GameUniverse({
                 onClick={() => switchTab('vault')}
               >
                 <Sparkles size={16} aria-hidden="true" />
-                Trophy Vault
+                Trophies
                 <strong className="gm-ws-count gm-tabular">
                   ({universe.earnedAchievements.length}/{universe.achievementDefinitions.length})
                 </strong>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'studio'}
+                className={`gm-ws-tab ${activeTab === 'studio' ? 'is-active' : ''}`}
+                onClick={() => switchTab('studio')}
+              >
+                <Layers size={16} aria-hidden="true" />
+                Question Studio
+                {qbank.pendingReviews.length > 0 && (
+                  <strong className="gm-ws-count gm-tabular">({qbank.pendingReviews.length})</strong>
+                )}
               </button>
               <button
                 type="button"
@@ -298,7 +340,7 @@ export default function GameUniverse({
                 onClick={() => switchTab('creator')}
               >
                 <Hammer size={16} aria-hidden="true" />
-                Mission Creator
+                Mission Builder
               </button>
 
               {onClassicStudy && (
@@ -307,10 +349,26 @@ export default function GameUniverse({
                   className="gm-ws-link"
                   onClick={() => onClassicStudy(universe.selectedGrade)}
                 >
-                  Open Supabase Question Bank →
+                  Cloud Bank →
                 </button>
               )}
             </div>
+
+            {activeTab === 'daily' && (
+              <DailyPracticeView
+                qbank={qbank}
+                selectedGrade={universe.selectedGrade}
+                onSelectGrade={universe.setSelectedGrade}
+                totalXp={universe.totalXp}
+                currentStreak={universe.streak.currentStreak}
+                unlockedBadgesCount={universe.earnedAchievements.length}
+                soundMuted={muted}
+                onAwardPracticeXp={universe.awardPracticeXp}
+                onOpenWorldMap={() => switchTab('atlas')}
+                initialFocusQuestionId={focusQuestionId}
+                onClearFocusQuestion={() => setFocusQuestionId(null)}
+              />
+            )}
 
             {activeTab === 'atlas' && (
               <WorldMapView
@@ -345,6 +403,16 @@ export default function GameUniverse({
               />
             )}
 
+            {activeTab === 'analytics' && (
+              <AnalyticsView
+                qbank={qbank}
+                onPracticeQuestion={(qid) => {
+                  setFocusQuestionId(qid)
+                  switchTab('daily')
+                }}
+              />
+            )}
+
             {activeTab === 'vault' && (
               <AchievementsView
                 definitions={universe.achievementDefinitions}
@@ -355,12 +423,21 @@ export default function GameUniverse({
               />
             )}
 
+            {activeTab === 'studio' && (
+              <QuestionStudio
+                qbank={qbank}
+                actorName={displayName || 'Teacher'}
+                defaultGrade={universe.selectedGrade}
+              />
+            )}
+
             {activeTab === 'creator' && (
               <MissionCreator
                 worlds={universe.worlds}
                 achievements={universe.achievementDefinitions}
                 existingMissions={universe.missions}
                 canSyncBackend={signedIn && isAdmin}
+                qbank={qbank}
                 onSaveMission={universe.saveMission}
                 onOpenAtlas={() => switchTab('atlas')}
               />
@@ -392,7 +469,7 @@ export default function GameUniverse({
             <a href="/contact">Contact</a>
           </nav>
           <small>
-            © {new Date().getFullYear()} {SITE.name} · K–12 Gamified Learning Universe (Classes 1–12)
+            © {new Date().getFullYear()} {SITE.name} · Grade 1–12 Question Bank &amp; Gamified Learning Universe
           </small>
         </div>
       </footer>

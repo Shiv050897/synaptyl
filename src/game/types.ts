@@ -1,4 +1,4 @@
-export type WorldThemeKey = 'numerica' | 'lexicon'
+export type WorldThemeKey = 'numerica' | 'aether' | 'lexicon' | 'chronicle' | 'circuit'
 export type DifficultyTier = 'beginner' | 'intermediate' | 'advanced' | 'boss'
 export type QuestionDifficulty = 'easy' | 'medium' | 'hard'
 export type QuestionType = 'mcq' | 'numerical' | 'written'

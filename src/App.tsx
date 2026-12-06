@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
+import {
+  clearLocalSession,
+  getLocalSession,
+  registerLocalAccount,
+  signInLocalAccount,
+  type LocalAccountProfile,
+} from './lib/localAuth'
 import Home from './Home'
 import type { UniverseTab } from './game/GameUniverse'
 import AdminTopics from './AdminTopics'
@@ -22,12 +29,11 @@ type EditorState = { id:string|null; track:Track; class_id:string; subject_id:st
 type PracticeResult = { attempt_id:string; status:string; is_correct:boolean|null; marks_awarded:number|null; correct_option_id:string|null; explanation:string|null }
 const emptyEditor:EditorState = { id:null,track:'k12',class_id:'',subject_id:'',topic_id:'',question_type:'mcq',prompt:'',difficulty:'medium',status:'draft',marks:'1',negative_marks:'0',options:['','','',''],correct_option_index:0,accepted_answers:'',explanation:'' }
 const ACCOUNT_STAGES = [
-  { label: 'Primary', range: 'Classes 1–5', startClass: 1, desc: 'Foundational practice in Mathematics and English.' },
-  { label: 'Middle', range: 'Classes 6–8', startClass: 6, desc: 'Build chapter clarity across Mathematics and English.' },
-  { label: 'Secondary', range: 'Classes 9–10', startClass: 9, desc: 'Focused Mathematics and English revision for board years.' },
-  { label: 'Senior Secondary', range: 'Classes 11–12', startClass: 11, desc: 'In-depth Mathematics and English practice by chapter.' },
+  { label: 'Primary', range: 'Classes 1–5', startClass: 1, desc: 'Foundational practice across Maths, English, EVS, GK, Science & Reasoning.' },
+  { label: 'Middle', range: 'Classes 6–8', startClass: 6, desc: 'Conceptual mastery across Maths, Science, English, Social Science, CS & Reasoning.' },
+  { label: 'Secondary', range: 'Classes 9–10', startClass: 9, desc: 'Board exam readiness across Maths, Science, English, Social Science & Computer Applications.' },
+  { label: 'Senior Secondary', range: 'Classes 11–12', startClass: 11, desc: 'Stream-deepening practice in PCMB, Commerce, CS, Informatics & Humanities.' },
 ]
-function isMathOrEnglish(name:string){ return /^(math|mathematics|english)\b/i.test(name.trim()) }
 function arr<T>(v:unknown):T[]{ return Array.isArray(v) ? v as T[] : [] }
 function errText(e:unknown){ return e instanceof Error ? e.message : 'Something went wrong. Please try again.' }
 function dateText(v?:string){ return v ? new Date(v).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}) : '—' }
@@ -37,6 +43,7 @@ export default function App(){
   const [universeTab,setUniverseTab]=useState<UniverseTab>('atlas')
   const [universeGrade,setUniverseGrade]=useState<number|undefined>(undefined)
   const [session,setSession]=useState<Session|null>(null)
+  const [localUser,setLocalUser]=useState<LocalAccountProfile|null>(null)
   const [authReady,setAuthReady]=useState(false)
   const [profile,setProfile]=useState<Profile|null>(null)
   const [profileLoading,setProfileLoading]=useState(false)
@@ -44,6 +51,8 @@ export default function App(){
 
   const [authMode,setAuthMode]=useState<'login'|'signup'>('login')
   const [fullName,setFullName]=useState('')
+  const [registerRole,setRegisterRole]=useState<'student'|'teacher'>('student')
+  const [registerGrade,setRegisterGrade]=useState<number>(7)
   const [accountEmail,setAccountEmail]=useState('')
   const [phone,setPhone]=useState('')
   const [ageGroup,setAgeGroup]=useState<'18_plus'|'under_18'>('18_plus')
@@ -53,6 +62,7 @@ export default function App(){
   const [adultMarketing,setAdultMarketing]=useState(false)
   const [marketingChannels,setMarketingChannels]=useState<string[]>(['email'])
   const [password,setPassword]=useState('')
+  const [confirmPassword,setConfirmPassword]=useState('')
   const [authBusy,setAuthBusy]=useState(false)
   const [authError,setAuthError]=useState('')
   const [authMessage,setAuthMessage]=useState('')
@@ -93,7 +103,12 @@ export default function App(){
   const [finished,setFinished]=useState(false)
 
   useEffect(()=>{
-    if(!supabase){setAuthReady(true);return}
+    if(!supabase){
+      const existing=getLocalSession()
+      if(existing){setLocalUser(existing);setUniverseGrade(existing.school_class)}
+      setAuthReady(true)
+      return
+    }
     let live=true
     supabase.auth.getSession().then(({data})=>{if(live){setSession(data.session);setAuthReady(true)}}).catch(()=>{if(live)setAuthReady(true)})
     const {data:{subscription}}=supabase.auth.onAuthStateChange((_event,next)=>setSession(next))
@@ -119,20 +134,26 @@ export default function App(){
 
   const go=useCallback((next:Screen)=>{setScreen(next);setAuthError('');setAuthMessage('');window.scrollTo({top:0,behavior:'smooth'})},[])
   const openUniverse=useCallback((tab:UniverseTab='atlas',grade?:number)=>{setUniverseTab(tab);setUniverseGrade(grade);go('home')},[go])
-  const openAuth=(mode:'login'|'signup')=>{setAuthMode(mode);setPassword('');setAuthError('');setAuthMessage('');go(mode)}
+  const openAuth=(mode:'login'|'signup')=>{setAuthMode(mode);setPassword('');setConfirmPassword('');setAuthError('');setAuthMessage('');go(mode)}
 
   const loadTaxonomy=useCallback(async()=>{
     if(!supabase)return [] as SchoolClass[]
-    const [c,s,t]=await Promise.all([
+    const [c,s]=await Promise.all([
       supabase.from('school_classes').select('id,class_number,stage,display_name').order('class_number'),
       supabase.from('subjects').select('id,name,track,school_class_id,display_order').eq('track','k12').order('display_order'),
-      supabase.from('topics').select('id,subject_id,name,slug,display_order').order('display_order'),
     ])
-    if(c.error||s.error||t.error)throw c.error||s.error||t.error
+    if(c.error||s.error)throw c.error||s.error
     const loadedClasses=arr<SchoolClass>(c.data)
-    const allowedSubjects=arr<Subject>(s.data).filter(sub=>isMathOrEnglish(sub.name))
-    const allowedSubjectIds=new Set(allowedSubjects.map(sub=>sub.id))
-    setClasses(loadedClasses);setSubjects(allowedSubjects);setTopics(arr<Topic>(t.data).filter(tp=>allowedSubjectIds.has(tp.subject_id)))
+    const loadedSubjects=arr<Subject>(s.data)
+    const subjectIds=loadedSubjects.map(sub=>sub.id)
+    const loadedTopics=subjectIds.length>0
+      ? await (async()=>{
+          const t=await supabase.from('topics').select('id,subject_id,name,slug,display_order').in('subject_id',subjectIds).order('display_order')
+          if(t.error)throw t.error
+          return arr<Topic>(t.data)
+        })()
+      : []
+    setClasses(loadedClasses);setSubjects(loadedSubjects);setTopics(loadedTopics)
     return loadedClasses
   },[])
 
@@ -179,16 +200,47 @@ export default function App(){
 
   const submitAuth=async(event:FormEvent<HTMLFormElement>)=>{
     event.preventDefault();setAuthError('');setAuthMessage('')
-    if(!supabase||!isSupabaseConfigured){setAuthError('Supabase is not configured in this deployment.');return}
-    if(authMode==='signup'&&ageGroup==='under_18'&&!guardianConsent){setAuthError('A parent or legal guardian must confirm this registration.');return}
+    if(authMode==='signup'){
+      if(!fullName.trim()){setAuthError('Please enter your full name.');return}
+      if(password.length<8){setAuthError('Password must be at least 8 characters long.');return}
+      if(password!==confirmPassword){setAuthError('Passwords do not match. Please re-enter them.');return}
+      if(ageGroup==='under_18'&&!guardianConsent){setAuthError('A parent or legal guardian must confirm this registration.');return}
+    }
     setAuthBusy(true)
     try{
+      if(!supabase||!isSupabaseConfigured){
+        if(authMode==='signup'){
+          const created=await registerLocalAccount({
+            displayName:fullName.trim(),
+            email:accountEmail.trim(),
+            password,
+            schoolClass:registerGrade,
+            accountRole:registerRole,
+            ageGroup,
+            phone:phone.trim(),
+            guardianName:guardianName.trim(),
+            guardianPhone:guardianPhone.trim(),
+            marketingOptIn:adultMarketing,
+            marketingChannels,
+          })
+          setLocalUser(created)
+          setUniverseGrade(created.school_class)
+          go('account')
+        }else{
+          const signed=await signInLocalAccount(accountEmail.trim(),password)
+          setLocalUser(signed)
+          setUniverseGrade(signed.school_class)
+          go('account')
+        }
+        return
+      }
       if(authMode==='signup'){
         const metadata=ageGroup==='under_18'
-          ? {display_name:fullName.trim(),age_group:'under_18',guardian_name:guardianName.trim(),guardian_email:accountEmail.trim(),guardian_phone:guardianPhone.trim(),guardian_consent:true,marketing_opt_in:false,marketing_channels:[]}
-          : {display_name:fullName.trim(),age_group:'18_plus',contact_phone:phone.trim(),marketing_opt_in:adultMarketing,marketing_channels:adultMarketing?marketingChannels:[]}
+          ? {display_name:fullName.trim(),school_class:registerGrade,account_role:registerRole,age_group:'under_18',guardian_name:guardianName.trim(),guardian_email:accountEmail.trim(),guardian_phone:guardianPhone.trim(),guardian_consent:true,marketing_opt_in:false,marketing_channels:[]}
+          : {display_name:fullName.trim(),school_class:registerGrade,account_role:registerRole,age_group:'18_plus',contact_phone:phone.trim(),marketing_opt_in:adultMarketing,marketing_channels:adultMarketing?marketingChannels:[]}
         const {data,error}=await supabase.auth.signUp({email:accountEmail.trim(),password,options:{data:metadata,emailRedirectTo:window.location.origin}})
         if(error)throw error
+        setUniverseGrade(registerGrade)
         if(data.session){setSession(data.session);go('account')}
         else{setAuthMessage('Almost done! We have sent a confirmation link to '+accountEmail.trim()+'. Open it, then sign in here. Check your spam folder if you cannot find it.');setAuthMode('login');setScreen('login')}
       }else{
@@ -200,7 +252,8 @@ export default function App(){
   }
 
   const resetPassword=async()=>{
-    if(!supabase||!accountEmail.trim()){setAuthError('Enter your account email first.');return}
+    if(!supabase||!isSupabaseConfigured){setAuthError('Password reset emails require a connected Supabase project.');return}
+    if(!accountEmail.trim()){setAuthError('Enter your account email first.');return}
     setAuthBusy(true);setAuthError('');setAuthMessage('')
     const {error}=await supabase.auth.resetPasswordForEmail(accountEmail.trim(),{redirectTo:window.location.origin+'/'})
     setAuthBusy(false)
@@ -208,10 +261,10 @@ export default function App(){
   }
 
   const signOut=async()=>{
-    if(!supabase)return
+    if(!supabase){clearLocalSession();setLocalUser(null);go('home');return}
     setAuthBusy(true);const {error}=await supabase.auth.signOut();setAuthBusy(false)
     if(error){setAuthError(error.message);return}
-    setSession(null);setProfile(null);setIsAdmin(false);go('home')
+    clearLocalSession();setLocalUser(null);setSession(null);setProfile(null);setIsAdmin(false);go('home')
   }
 
   const toggleChannel=(channel:string)=>{
@@ -331,14 +384,20 @@ export default function App(){
     return <main className="auth-page">
       <a className="brand auth-brand" href="/" onClick={e=>{e.preventDefault();go('home')}}><span className="brand-mark">S</span><span>SYNAPTYL</span></a>
       <section className="auth-card auth-card-wide">
-        <div className="eyebrow">{signup?'A FRESH START FOR LEARNING':'WELCOME BACK'}</div>
-        <h1>{signup?'Create your account.':'Sign in to learn.'}</h1>
-        <p className="auth-intro">{signup?'Join a free K–12 school learning space for Classes 1 to 12.':'Continue your school practice and keep track of your progress.'}</p>
-        {!isSupabaseConfigured&&<div className="auth-alert">Supabase is not configured in this deployment. Check Cloudflare production variables.</div>}
+        <div className="auth-tabs" role="tablist" aria-label="Account access">
+          <button type="button" role="tab" aria-selected={!signup} className={!signup?'active':''} onClick={()=>openAuth('login')}>Sign in</button>
+          <button type="button" role="tab" aria-selected={signup} className={signup?'active':''} onClick={()=>openAuth('signup')}>Register new user</button>
+        </div>
+        <div className="eyebrow">{signup?'NEW USER REGISTRATION':'WELCOME BACK'}</div>
+        <h1>{signup?'Register your account.':'Sign in to learn.'}</h1>
+        <p className="auth-intro">{signup?'Create a free K–12 learning account for Grades 1 to 12 across all school subjects and curricula.':'Continue your daily practice, missions, worksheets, and mastery analytics.'}</p>
+        {!isSupabaseConfigured&&<div className="auth-alert">Local preview mode active — new accounts are securely saved in this browser. Connect Supabase environment variables to enable cloud sync.</div>}
         <form className="auth-form" onSubmit={submitAuth}>
           {signup&&<>
-            <label>Student / learner name<input value={fullName} onChange={e=>setFullName(e.target.value)} placeholder="Enter full name" required maxLength={80} autoComplete="name"/></label>
-            <label>Account type<select value={ageGroup} onChange={e=>setAgeGroup(e.target.value as '18_plus'|'under_18')}><option value="18_plus">I am 18 or older</option><option value="under_18">Learner under 18 — parent / guardian registering</option></select></label>
+            <label>Full name<input value={fullName} onChange={e=>setFullName(e.target.value)} placeholder="Enter full name" required maxLength={80} autoComplete="name"/></label>
+            <label>Registering as<select value={registerRole} onChange={e=>setRegisterRole(e.target.value as 'student'|'teacher')}><option value="student">Student (Classes 1–12)</option><option value="teacher">Teacher / Educator</option></select></label>
+            <label>Class / Grade<select value={registerGrade} onChange={e=>setRegisterGrade(Number(e.target.value))}>{Array.from({length:12},(_,i)=>i+1).map(n=><option key={n} value={n}>Class {n}</option>)}</select></label>
+            <label>Age &amp; consent group<select value={ageGroup} onChange={e=>setAgeGroup(e.target.value as '18_plus'|'under_18')}><option value="18_plus">18 or older</option><option value="under_18">Learner under 18 — parent / guardian registering</option></select></label>
             {ageGroup==='18_plus'?<>
               <label>Email address<input type="email" value={accountEmail} onChange={e=>setAccountEmail(e.target.value)} placeholder="you@example.com" required autoComplete="email"/></label>
               <label>Contact number<input type="tel" value={phone} onChange={e=>setPhone(e.target.value)} placeholder="Your mobile number" required autoComplete="tel"/></label>
@@ -347,25 +406,26 @@ export default function App(){
                 {adultMarketing&&<div className="channel-picks">{['email','sms','whatsapp'].map(ch=><label className="check-chip" key={ch}><input type="checkbox" checked={marketingChannels.includes(ch)} onChange={()=>toggleChannel(ch)}/>{ch.toUpperCase()}</label>)}</div>}
               </div>
             </>:<>
-              <div className="notice-card"><b>Parent / guardian registration</b><p>The adult's email and mobile number become the account contacts. The parent or legal guardian creates the password and confirms registration. Learner access remains pending until permission is independently verified.</p></div>
+              <div className="notice-card"><b>Parent / guardian registration</b><p>The adult's email and mobile number become the account contacts. The parent or legal guardian creates the password and confirms registration.</p></div>
               <label>Parent / legal guardian full name<input value={guardianName} onChange={e=>setGuardianName(e.target.value)} placeholder="Parent or guardian name" required maxLength={80}/></label>
               <label>Parent / guardian email (login email)<input type="email" value={accountEmail} onChange={e=>setAccountEmail(e.target.value)} placeholder="parent@example.com" required autoComplete="email"/></label>
               <label>Parent / guardian contact number<input type="tel" value={guardianPhone} onChange={e=>setGuardianPhone(e.target.value)} placeholder="Parent / guardian mobile number" required autoComplete="tel"/></label>
-              <label className="check-row guardian-check"><input type="checkbox" checked={guardianConsent} onChange={e=>setGuardianConsent(e.target.checked)} required/><span>I am the parent or legal guardian and request this learner account. I understand permission will be independently reviewed before access is enabled.</span></label>
+              <label className="check-row guardian-check"><input type="checkbox" checked={guardianConsent} onChange={e=>setGuardianConsent(e.target.checked)} required/><span>I am the parent or legal guardian and confirm this learner registration.</span></label>
               <div className="privacy-note">Guardian details are for account and learner-safety communication, not advertising. Under-18 accounts are not added to promotional contact lists.</div>
             </>}
           </>}
           {!signup&&<label>Account email<input type="email" value={accountEmail} onChange={e=>setAccountEmail(e.target.value)} placeholder="you@example.com" required autoComplete="email"/></label>}
           <label>{signup?'Create password':'Password'}<input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="At least 8 characters" minLength={8} required autoComplete={signup?'new-password':'current-password'}/></label>
+          {signup&&<label>Confirm password<input type="password" value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)} placeholder="Re-enter your password" minLength={8} required autoComplete="new-password"/></label>}
           {authError&&<div className="auth-alert error" role="alert">{authError}</div>}
           {authMessage&&<div className="auth-alert success" role="status">{authMessage}</div>}
-          <button className="button primary auth-submit" type="submit" disabled={authBusy||!isSupabaseConfigured||(signup&&ageGroup==='under_18'&&!guardianConsent)}>{authBusy?'Please wait…':signup?'Create free account':'Sign in'} <span>→</span></button>
+          <button className="button primary auth-submit" type="submit" disabled={authBusy||(signup&&ageGroup==='under_18'&&!guardianConsent)}>{authBusy?'Please wait…':signup?'Register account':'Sign in'} <span>→</span></button>
         </form>
-        {!signup&&<button className="forgot-link" type="button" disabled={authBusy} onClick={resetPassword}>Forgot password?</button>}
-        <p className="auth-switch">{signup?'Already registered?':'New to SYNAPTYL?'} <button type="button" onClick={()=>openAuth(signup?'login':'signup')}>{signup?'Sign in':'Create an account'}</button></p>
-        <button className="back-home" type="button" onClick={()=>go('home')}>← Back to homepage</button>
+        {!signup&&isSupabaseConfigured&&<button className="forgot-link" type="button" disabled={authBusy} onClick={resetPassword}>Forgot password?</button>}
+        <p className="auth-switch">{signup?'Already registered?':'New to SYNAPTYL?'} <button type="button" onClick={()=>openAuth(signup?'login':'signup')}>{signup?'Sign in':'Register new user'}</button></p>
+        <button className="back-home" type="button" onClick={()=>go('home')}>← Back to Adventure Atlas</button>
       </section>
-      <p className="auth-footnote">SYNAPTYL · K–12 School Practice</p>
+      <p className="auth-footnote">SYNAPTYL · Complete Grade 1–12 Question Bank &amp; Gamified Learning Universe</p>
     </main>
   }
 
@@ -423,19 +483,21 @@ export default function App(){
   }
 
   if(screen==='account'){
-    const display=profile?.display_name||session?.user.email||'Learner'
-    const guardianPending=profile?.age_group==='under_18'&&profile.guardian_consent_status!=='verified'
+    const activeEmail=session?.user.email||localUser?.email||''
+    const activeUsername=profile?.username||localUser?.username||'Preparing username…'
+    const display=profile?.display_name||localUser?.display_name||activeEmail||'Learner'
+    const guardianPending=Boolean(session)&&profile?.age_group==='under_18'&&profile.guardian_consent_status!=='verified'
     return <main className="account-page"><header className="site-header account-header"><a className="brand" href="/" onClick={e=>{e.preventDefault();go('home')}}><span className="brand-mark">S</span><span>SYNAPTYL</span></a><div className="account-header-actions">{isAdmin&&<button className="header-admin" type="button" onClick={()=>{setAdminTab('overview');go('admin')}}>Admin console ↗</button>}<button className="header-link" type="button" onClick={signOut}>Sign out</button></div></header>
-      <section className="account-content"><div className="eyebrow">YOUR K–12 LEARNING SPACE</div><h1>Welcome, <em>{display}</em>.</h1><p className="hero-description">Choose your school stage below to start chapter-wise K–12 practice.</p>
-        <div className="student-identity"><div className="student-avatar">{display.slice(0,1).toUpperCase()}</div><div><small>YOUR ASSIGNED USERNAME</small><b>{profile?.username||'Preparing username…'}</b><span>{session?.user.email}</span></div><span className="free-pill">FREE ACCOUNT</span></div>
+      <section className="account-content"><div className="eyebrow">YOUR K–12 LEARNING SPACE</div><h1>Welcome, <em>{display}</em>.</h1><p className="hero-description">Launch Daily Practice, explore all 5 K–12 Worlds, author structured questions, or track mastery analytics.</p>
+        <div className="student-identity"><div className="student-avatar">{display.slice(0,1).toUpperCase()}</div><div><small>YOUR ASSIGNED USERNAME</small><b>{activeUsername}</b><span>{activeEmail}{localUser?` · Class ${localUser.school_class}`:''}</span></div><span className="free-pill">{localUser?.account_role==='teacher'?'TEACHER ACCOUNT':'FREE ACCOUNT'}</span></div>
         {guardianPending?<div className="guardian-pending"><div className="pending-icon">!</div><div><b>Guardian verification is pending</b><p>Learning access for this under-18 account is held until a parent or legal guardian is independently verified. Guardian contact details are used for account-safety communication, not promotional advertising.</p></div></div>
         :<>
-          <div className="account-settings-card"><div><small>GAMIFIED LEARNING UNIVERSE</small><h3>Explore K–12 Worlds, Missions &amp; Boss Battles</h3><p>Launch interactive subject maps, complete daily quests, unlock badges, and build adaptive mastery.</p></div><div className="account-consent-actions"><button className="button primary" type="button" onClick={()=>openUniverse('atlas')}>Open Adventure Atlas →</button><button className="button secondary" type="button" onClick={()=>openUniverse('quests')}>Quests &amp; Mastery</button></div></div>
-          <div className="account-paths">{ACCOUNT_STAGES.map(st=><button key={st.label} type="button" className="account-path-card" onClick={()=>void openStudy(st.startClass)}><small>{st.range.toUpperCase()}</small><h2>{st.label}</h2><p>{st.desc}</p><b>Open chapter bank →</b></button>)}</div>
+          <div className="account-settings-card"><div><small>GAMIFIED LEARNING &amp; QUESTION BANK</small><h3>Grade 1–12 Daily Practice, Worlds, Worksheets &amp; Question Studio</h3><p>Practise across 20 interactive formats with LaTeX math, CBSE/NCERT/ICSE/State Board curricula, and verified XP.</p></div><div className="account-consent-actions"><button className="button primary" type="button" onClick={()=>openUniverse('daily',localUser?.school_class)}>Open Daily Practice →</button><button className="button secondary" type="button" onClick={()=>openUniverse(localUser?.account_role==='teacher'?'studio':'atlas',localUser?.school_class)}>{localUser?.account_role==='teacher'?'Open Question Studio':'Adventure Atlas'}</button></div></div>
+          {session&&<div className="account-paths">{ACCOUNT_STAGES.map(st=><button key={st.label} type="button" className="account-path-card" onClick={()=>void openStudy(st.startClass)}><small>{st.range.toUpperCase()}</small><h2>{st.label}</h2><p>{st.desc}</p><b>Open chapter bank →</b></button>)}</div>}
         </>}
-        {!guardianPending&&<ProgressPanel/>}
-        {profile?.age_group==='18_plus'&&<div className="account-settings-card"><div><small>COMMUNICATION PREFERENCES</small><h3>Optional adult updates</h3><p>Choose whether SYNAPTYL may send occasional product announcements and learning-resource updates.</p></div><div className="account-consent-control"><label className="check-row"><input type="checkbox" checked={Boolean(profile.marketing_opt_in)} onChange={e=>setProfile({...profile,marketing_opt_in:e.target.checked})}/> I agree to receive optional updates.</label><div className="channel-picks">{['email','sms','whatsapp'].map(ch=><label className="check-chip" key={ch}><input type="checkbox" checked={marketingChannels.includes(ch)} onChange={()=>toggleChannel(ch)}/>{ch.toUpperCase()}</label>)}</div><div className="account-consent-actions"><button className="button secondary" type="button" disabled={marketingBusy} onClick={()=>saveMarketing(false)}>Withdraw consent</button><button className="button primary" type="button" disabled={marketingBusy} onClick={()=>saveMarketing(true)}>Save preference</button></div>{marketingMessage&&<small className="form-feedback">{marketingMessage}</small>}</div></div>}
-        <div className="account-note">SYNAPTYL is free for every K–12 learner across Classes 1 to 12. New chapter questions are added regularly.</div>{isAdmin&&<button type="button" className="admin-shortcut" onClick={()=>{setAdminTab('overview');go('admin')}}>Open Super Admin dashboard →</button>}
+        {session&&!guardianPending&&<ProgressPanel/>}
+        {session&&profile?.age_group==='18_plus'&&<div className="account-settings-card"><div><small>COMMUNICATION PREFERENCES</small><h3>Optional adult updates</h3><p>Choose whether SYNAPTYL may send occasional product announcements and learning-resource updates.</p></div><div className="account-consent-control"><label className="check-row"><input type="checkbox" checked={Boolean(profile.marketing_opt_in)} onChange={e=>setProfile({...profile,marketing_opt_in:e.target.checked})}/> I agree to receive optional updates.</label><div className="channel-picks">{['email','sms','whatsapp'].map(ch=><label className="check-chip" key={ch}><input type="checkbox" checked={marketingChannels.includes(ch)} onChange={()=>toggleChannel(ch)}/>{ch.toUpperCase()}</label>)}</div><div className="account-consent-actions"><button className="button secondary" type="button" disabled={marketingBusy} onClick={()=>saveMarketing(false)}>Withdraw consent</button><button className="button primary" type="button" disabled={marketingBusy} onClick={()=>saveMarketing(true)}>Save preference</button></div>{marketingMessage&&<small className="form-feedback">{marketingMessage}</small>}</div></div>}
+        <div className="account-note">SYNAPTYL is free for every K–12 learner across Grades 1 to 12 in Mathematics, Science, English, Social Science, Commerce, Computer Science, and Humanities.</div>{isAdmin&&<button type="button" className="admin-shortcut" onClick={()=>{setAdminTab('overview');go('admin')}}>Open Super Admin dashboard →</button>}
       </section></main>
   }
 
@@ -462,11 +524,11 @@ export default function App(){
   }
 
   return <Home
-    userKey={session?.user.id||'explorer'}
-    displayName={profile?.display_name||session?.user.email||null}
-    signedIn={Boolean(session)}
+    userKey={session?.user.id||localUser?.id||'explorer'}
+    displayName={profile?.display_name||localUser?.display_name||session?.user.email||localUser?.email||null}
+    signedIn={Boolean(session||localUser)}
     isAdmin={isAdmin}
-    initialGrade={universeGrade}
+    initialGrade={universeGrade??localUser?.school_class}
     initialTab={universeTab}
     onSignIn={()=>openAuth('login')}
     onJoin={()=>openAuth('signup')}

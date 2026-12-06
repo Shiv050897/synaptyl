@@ -39,6 +39,9 @@
 .auth-page{min-height:100vh;padding:32px 22px 26px;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(circle at 15% 15%,#f0edff 0,transparent 29%),radial-gradient(circle at 85% 80%,#eaf7f1 0,transparent 28%),#fbfaf8}
 .auth-brand{margin-bottom:25px}
 .auth-card{width:min(100%,450px);padding:38px;border:1px solid #ebe9e6;border-radius:16px;background:#fff;box-shadow:0 24px 70px #24304a12}
+.auth-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:5px;margin-bottom:20px;border-radius:10px;background:#f3f4f8;border:1px solid #e6e8ef}
+.auth-tabs button{min-height:40px;border:0;border-radius:8px;background:transparent;color:#556075;font:700 13px 'DM Sans',sans-serif;cursor:pointer;transition:background-color .15s,color .15s}
+.auth-tabs button.active{background:#fff;color:var(--ink);box-shadow:0 1px 3px #0f172a14}
 .auth-card h1{margin:13px 0 10px;font-size:36px;line-height:1.13}
 .auth-intro{margin:0 0 25px;color:var(--muted);font-size:13px;line-height:1.7}
 .auth-form{display:flex;flex-direction:column;gap:16px}

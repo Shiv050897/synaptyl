@@ -9,6 +9,13 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react'
+import type { useQuestionBank } from '../qbank/store'
+import {
+  DIFFICULTY_LABELS,
+  QUESTION_FORMAT_META,
+  type DifficultyLevel,
+  type RichQuestion,
+} from '../qbank/types'
 import { supabase } from '../lib/supabase'
 import { CSV_TEMPLATE_CONTENT, importQuestionsFromFile } from './csvImport'
 import { soundFx } from './sound'
@@ -29,8 +36,61 @@ interface MissionCreatorProps {
   achievements: AchievementDefinition[]
   existingMissions: Mission[]
   canSyncBackend: boolean
+  qbank?: ReturnType<typeof useQuestionBank>
   onSaveMission: (mission: Mission) => void
   onOpenAtlas: () => void
+}
+
+function richQuestionToGameQuestion(rq: RichQuestion): GameQuestion {
+  const diff: QuestionDifficulty =
+    rq.difficultyLevel <= 2 ? 'easy' : rq.difficultyLevel === 3 ? 'medium' : 'hard'
+  if (rq.options && rq.options.length >= 2 && typeof rq.correctOptionIndex === 'number') {
+    return {
+      id: rq.id,
+      prompt: rq.statement,
+      questionType: 'mcq',
+      difficulty: diff,
+      options: rq.options,
+      correctOptionIndex: rq.correctOptionIndex,
+      hint: rq.hint,
+      explanation: rq.explanation,
+      xpValue: rq.marks * 20,
+    }
+  }
+  if (rq.trueFalseAnswer !== undefined) {
+    return {
+      id: rq.id,
+      prompt: rq.statement,
+      questionType: 'mcq',
+      difficulty: diff,
+      options: ['True', 'False'],
+      correctOptionIndex: rq.trueFalseAnswer ? 0 : 1,
+      hint: rq.hint,
+      explanation: rq.explanation,
+      xpValue: rq.marks * 20,
+    }
+  }
+  if (rq.acceptedAnswers && rq.acceptedAnswers.length > 0) {
+    return {
+      id: rq.id,
+      prompt: rq.statement,
+      questionType: 'numerical',
+      difficulty: diff,
+      acceptedAnswers: rq.acceptedAnswers,
+      hint: rq.hint,
+      explanation: rq.explanation,
+      xpValue: rq.marks * 20,
+    }
+  }
+  return {
+    id: rq.id,
+    prompt: rq.statement,
+    questionType: 'written',
+    difficulty: diff,
+    hint: rq.hint,
+    explanation: rq.explanation,
+    xpValue: rq.marks * 20,
+  }
 }
 
 interface DraftLevel {
@@ -76,10 +136,18 @@ export default function MissionCreator({
   achievements,
   existingMissions,
   canSyncBackend,
+  qbank,
   onSaveMission,
   onOpenAtlas,
 }: MissionCreatorProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const [autoCurrId, setAutoCurrId] = useState(qbank?.curricula[0]?.id ?? 'curr-cbse')
+  const [autoSubject, setAutoSubject] = useState('all')
+  const [autoMinDiff, setAutoMinDiff] = useState<DifficultyLevel>(1)
+  const [autoMaxDiff, setAutoMaxDiff] = useState<DifficultyLevel>(5)
+  const [autoCount, setAutoCount] = useState(4)
+  const [timeLimitMinutes, setTimeLimitMinutes] = useState(15)
+  const [selectedBankIds, setSelectedBankIds] = useState<string[]>([])
 
   const [worldId, setWorldId] = useState(worlds[0]?.id ?? 'world-numerica')
   const [gradeNumber, setGradeNumber] = useState(7)
@@ -348,6 +416,44 @@ export default function MissionCreator({
     try {
       // Save immediately to the live universe so teachers can play-test right away
       onSaveMission(newMission)
+
+      // Also publish to Assigned Worksheets if linked to published Question Bank items
+      if (qbank) {
+        const linkedBankIds = Array.from(
+          new Set(
+            builtLevels.flatMap((l) =>
+              l.worksheet.questions
+                .map((q) => q.id)
+                .filter((id) => qbank.publishedQuestions.some((pq) => pq.id === id)),
+            ),
+          ),
+        )
+        if (linkedBankIds.length > 0) {
+          const totalMarks = linkedBankIds.reduce((sum, id) => {
+            const found = qbank.publishedQuestions.find((pq) => pq.id === id)
+            return sum + (found?.marks ?? 1)
+          }, 0)
+          qbank.saveAssignedWorksheet({
+            id: `assign-ws-${Date.now()}`,
+            title: newMission.title,
+            grade: gradeNumber,
+            curriculumId: autoCurrId,
+            subject: selectedWorld.subjectName,
+            chapter: newMission.chapterName,
+            topic: newMission.topicName,
+            questionIds: linkedBankIds,
+            totalMarks,
+            timeLimitMinutes: timeLimitMinutes > 0 ? timeLimitMinutes : null,
+            passingPercentage: builtLevels[0]?.rules.passingPercentage ?? 70,
+            maxRetries: builtLevels[0]?.rules.maxRetries ?? null,
+            assignedTo: groupName.trim() || `Class ${gradeNumber}`,
+            availableFrom,
+            dueAt,
+            xpReward: newMission.xpBonus,
+            badgeCode,
+          })
+        }
+      }
 
       // Also sync to Supabase RPC when signed in as a teacher/admin
       let syncedNote = ''
@@ -706,6 +812,174 @@ export default function MissionCreator({
                   <span>Enable optional hints</span>
                 </label>
               </div>
+
+              {/* Question Bank Auto-Assembler & Published Picker */}
+              {qbank && (
+                <div className="qb-panel" style={{ marginBottom: 16 }}>
+                  <div className="qb-panel-head">
+                    <div>
+                      <h4>Assemble from Published Question Bank ({qbank.publishedQuestions.length} Approved)</h4>
+                      <p className="gm-muted">
+                        Filter approved questions by curriculum, subject, difficulty (L1–L5), and count — or pick individual questions to attach to this worksheet and student Daily Practice.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="qb-form-grid">
+                    <label>
+                      Curriculum
+                      <select value={autoCurrId} onChange={(e) => setAutoCurrId(e.target.value)}>
+                        <option value="all">All Curricula</option>
+                        {qbank.curricula.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name} ({c.syllabusVersion})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Subject Filter
+                      <select value={autoSubject} onChange={(e) => setAutoSubject(e.target.value)}>
+                        <option value="all">All Subjects</option>
+                        {Array.from(new Set(qbank.publishedQuestions.map((q) => q.subject)))
+                          .sort()
+                          .map((sub) => (
+                            <option key={sub} value={sub}>
+                              {sub}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                    <label>
+                      Min Difficulty
+                      <select
+                        value={autoMinDiff}
+                        onChange={(e) => setAutoMinDiff(Number(e.target.value) as DifficultyLevel)}
+                      >
+                        {([1, 2, 3, 4, 5] as DifficultyLevel[]).map((d) => (
+                          <option key={d} value={d}>
+                            {DIFFICULTY_LABELS[d]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Max Difficulty
+                      <select
+                        value={autoMaxDiff}
+                        onChange={(e) => setAutoMaxDiff(Number(e.target.value) as DifficultyLevel)}
+                      >
+                        {([1, 2, 3, 4, 5] as DifficultyLevel[]).map((d) => (
+                          <option key={d} value={d}>
+                            {DIFFICULTY_LABELS[d]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Question Count
+                      <input
+                        type="number"
+                        min={1}
+                        max={20}
+                        value={autoCount}
+                        onChange={(e) => setAutoCount(Math.max(1, Math.min(20, Number(e.target.value) || 4)))}
+                      />
+                    </label>
+                    <label>
+                      Time Limit (min, 0 = untimed)
+                      <input
+                        type="number"
+                        min={0}
+                        max={180}
+                        value={timeLimitMinutes}
+                        onChange={(e) => setTimeLimitMinutes(Math.max(0, Number(e.target.value) || 0))}
+                      />
+                    </label>
+                  </div>
+
+                  <div className="qb-studio-cta-row" style={{ marginTop: 10 }}>
+                    <button
+                      type="button"
+                      className="gm-btn gm-btn-world gm-btn-sm"
+                      onClick={() => {
+                        const assembled = qbank.autoAssembleQuestions({
+                          curriculumId: autoCurrId,
+                          subject: autoSubject,
+                          minDiff: autoMinDiff,
+                          maxDiff: autoMaxDiff,
+                          count: autoCount,
+                        })
+                        if (assembled.length === 0) {
+                          setImportErrors(['No published Question Bank entries matched these filters. Try widening difficulty or subject.'])
+                          return
+                        }
+                        const converted = assembled.map(richQuestionToGameQuestion)
+                        const existingIds = new Set(currentLevel.questions.map((q) => q.id))
+                        const deduped = converted.filter((q) => !existingIds.has(q.id))
+                        updateCurrentLevel({
+                          questions: [...currentLevel.questions, ...deduped],
+                          minQuestionsAttempted: Math.max(1, Math.min(deduped.length, currentLevel.minQuestionsAttempted)),
+                        })
+                        setImportErrors([])
+                        setImportNotice(
+                          `Auto-assembled ${deduped.length} published question(s) from the Question Bank into ${currentLevel.worksheetTitle}.`,
+                        )
+                        soundFx.unlock()
+                      }}
+                    >
+                      Auto-Assemble Worksheet from Bank
+                    </button>
+                    {selectedBankIds.length > 0 && (
+                      <button
+                        type="button"
+                        className="gm-btn gm-btn-outline gm-btn-sm"
+                        onClick={() => {
+                          const picked = selectedBankIds
+                            .map((id) => qbank.publishedQuestions.find((pq) => pq.id === id))
+                            .filter((q): q is RichQuestion => Boolean(q))
+                            .map(richQuestionToGameQuestion)
+                          const existingIds = new Set(currentLevel.questions.map((q) => q.id))
+                          const deduped = picked.filter((q) => !existingIds.has(q.id))
+                          updateCurrentLevel({
+                            questions: [...currentLevel.questions, ...deduped],
+                          })
+                          setSelectedBankIds([])
+                          setImportNotice(`Added ${deduped.length} selected Question Bank item(s).`)
+                          soundFx.select()
+                        }}
+                      >
+                        Add {selectedBankIds.length} Selected Item(s)
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="qb-picker-scroll">
+                    {qbank.publishedQuestions.slice(0, 12).map((pq) => {
+                      const checked = selectedBankIds.includes(pq.id)
+                      return (
+                        <label key={pq.id} className="qb-picker-row">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) =>
+                              setSelectedBankIds((prev) =>
+                                e.target.checked ? [...prev, pq.id] : prev.filter((id) => id !== pq.id),
+                              )
+                            }
+                          />
+                          <span>
+                            <strong>
+                              G{pq.grade} · {pq.subject} · {QUESTION_FORMAT_META[pq.questionFormat].shortLabel}
+                            </strong>{' '}
+                            — {pq.statement.slice(0, 95)}
+                            {pq.statement.length > 95 ? '…' : ''} ({pq.marks}m)
+                          </span>
+                        </label>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* Bulk Excel / CSV Importer */}
               <div className="gm-import-strip">

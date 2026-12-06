@@ -22,9 +22,7 @@ export default function ProgressPanel() {
   if (failed) return null
   if (!data) return <div className="progress-panel"><p className="progress-empty">Loading your progress…</p></div>
 
-  const k12Subjects = (data.subjects || []).filter(
-    (s) => s.track === 'k12' && /^(math|mathematics|english)\b/i.test(s.subject.trim()),
-  )
+  const k12Subjects = (data.subjects || []).filter((s) => s.track === 'k12')
   const accuracy = pct(data.correct, data.graded)
   return (
     <section className="progress-panel" aria-label="Your progress">

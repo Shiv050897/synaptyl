@@ -1,0 +1,8 @@
+{
+  "name": "SYNAPTYL",
+  "description": "Complete Grade 1–12 K–12 Question Bank, Teacher Question Studio, Adaptive Daily Practice Engine, and Gamified Learning Universe.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
