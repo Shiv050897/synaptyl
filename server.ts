@@ -1,8 +1,10 @@
 import express from 'express'
+import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { GoogleGenAI, Type } from '@google/genai'
 import type { Request, Response } from 'express'
+import { registerWhiteboardBackend } from './server/whiteboardBackend'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -59,7 +61,9 @@ const QUESTION_ITEM_SCHEMA = {
 }
 
 const app = express()
-app.use(express.json({ limit: '10mb' }))
+app.use(express.json({ limit: '15mb' }))
+const httpServer = http.createServer(app)
+registerWhiteboardBackend(app, httpServer)
 
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({
@@ -276,8 +280,8 @@ async function startServer() {
     })
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`SYNAPTYL server listening on http://0.0.0.0:${PORT}`)
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`SYNAPTYL server + WebSocket hub listening on http://0.0.0.0:${PORT}`)
   })
 }
 

@@ -2,6 +2,7 @@ import { StrictMode, Suspense, lazy } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
 import Legal, { type LegalPageName } from './Legal'
+import WhiteboardPlatform from './whiteboard/WhiteboardPlatform'
 import './styles.css'
 
 // The private area is a separate bundle that only downloads on its own
@@ -10,6 +11,7 @@ const PrivateRoot = lazy(() => import('./private/PrivateRoot'))
 const PRIVATE_PATHS = ['/k7m2q', '/zx', '/s', '/chat', '/admin']
 const path = window.location.pathname.replace(/\/+$/, '') || '/'
 const isPrivate = PRIVATE_PATHS.includes(path)
+const isK12Hub = path === '/k12' || path.startsWith('/k12/')
 const LEGAL_PAGES: Record<string, LegalPageName> = { '/privacy': 'privacy', '/terms': 'terms', '/contact': 'contact' }
 const legalPage = LEGAL_PAGES[path]
 
@@ -64,8 +66,10 @@ createRoot(document.getElementById('root')!).render(
       </Suspense>
     ) : legalPage ? (
       <Legal page={legalPage} />
-    ) : (
+    ) : isK12Hub ? (
       <App />
+    ) : (
+      <WhiteboardPlatform />
     )}
   </StrictMode>,
 )
